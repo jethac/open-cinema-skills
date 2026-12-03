@@ -21,10 +21,11 @@ Use **1–2 production-meaningful modifiers** per shot (e.g., `elevated three-qu
 
 ### Mode A: Simulated Gameplay Camera (Isometric / Tactical 3D)
 When generating `category: "gameplay"` clips for an elevated 3/4 isometric 3D game (e.g., *XCOM 2* / *Crusader: No Remorse* / *Stardew 3D*):
-- **Angle & Elevation:** Elevated 3/4 isometric angle pitched down ~35°–42°, narrow telephoto lens feel (`50mm–85mm` equivalent compression so vertical walls stay nearly parallel with minimal wide-angle barrel distortion).
+- **Single Unbroken Shot Rule (Critical):** Keep gameplay clips to **ONE continuous `[Shot 1]` with ZERO internal cuts** (`[Shot 2]` cuts tend to pull video models down into eye-level cinematic close-ups, breaking the illusion of live gameplay). Drive variety across the 10–15s clip through continuous player movement, interactive world state changes, and smooth overhead camera tracking.
+- **Angle & Elevation:** High elevated 3/4 isometric bird's-eye angle pitched down ~38°–42° from 15–25 meters above the ground, narrow telephoto compression so vertical walls stay crisp and readable. Explicitly state `continuous unbroken high elevated three-quarter isometric gameplay camera, no cuts, no close-ups`.
 - **Camera Behavior:** Smooth **player-locked tracking** (`tracking with small amplitude at slow speed` for farm/town exploration; `tracking with small amplitude at fast speed` + brief micro-shake on breaches/explosions during combat).
 - **Interiors:** Explicitly describe **clean architectural roof/upper-wall cutaway** when the player breaches or enters a building so the interior floorplan, doorways, cover, and enemies remain 100% readable from above.
-- **Forbidden in Gameplay Clips:** No dutch angles, no shallow bokeh macro close-ups, no rack-focus pulls onto faces, no shaky handheld documentary wobble.
+- **Forbidden in Gameplay Clips:** No internal cuts to eye-level inserts, no dutch angles, no shallow bokeh macro close-ups, no rack-focus pulls onto faces, no shaky handheld documentary wobble.
 
 ### Mode B: 35mm Cinematic Cutscene Camera
 When generating `category: "cinematic"` clips:
