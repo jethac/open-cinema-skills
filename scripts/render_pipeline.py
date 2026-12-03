@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Vendor-neutral, resumable async batch video renderer for OpenAI-compatible /v1/videos APIs."""
+"""Vendor-neutral, resumable concurrent async batch renderer for OpenAI-compatible /v1/videos APIs."""
 
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import mimetypes
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -17,6 +19,8 @@ import uuid
 from pathlib import Path
 
 from validate_manifest import resolve_asset, validate_manifest
+
+STATE_LOCK = threading.Lock()
 
 
 def load_dotenv(start_dir: Path) -> None:
@@ -36,6 +40,15 @@ def sha256_file(path: Path) -> str:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def detect_purpose(path: Path) -> str:
+    mime = (mimetypes.guess_type(path.name)[0] or "").lower()
+    if mime.startswith("video/"):
+        return "video"
+    if mime.startswith("audio/"):
+        return "audio"
+    return "vision"
 
 
 def encode_multipart(fields: dict[str, str], files: list[tuple[str, Path]]) -> tuple[bytes, str]:
@@ -88,12 +101,14 @@ def http_json(
 def http_download(url: str, api_key: str, dest: Path, timeout: int = 300) -> None:
     req = urllib.request.Request(url, headers={"Authorization": f"Bearer {api_key}"}, method="GET")
     dest.parent.mkdir(parents=True, exist_ok=True)
-    with urllib.request.urlopen(req, timeout=timeout) as resp, dest.open("wb") as out:
+    tmp_dest = dest.with_suffix(".tmp.mp4")
+    with urllib.request.urlopen(req, timeout=timeout) as resp, tmp_dest.open("wb") as out:
         while True:
             chunk = resp.read(131072)
             if not chunk:
                 break
             out.write(chunk)
+    tmp_dest.replace(dest)
 
 
 def extract_last_frame(video_path: Path, out_image: Path) -> Path:
@@ -108,18 +123,42 @@ def extract_last_frame(video_path: Path, out_image: Path) -> Path:
     return out_image
 
 
-def upload_file_cached(base_url: str, api_key: str, file_path: Path, state: dict) -> str:
-    digest = sha256_file(file_path)
-    cache = state.setdefault("uploaded_files", {})
-    if digest in cache:
-        return cache[digest]["file_id"]
+def save_state(state_path: Path, state: dict) -> None:
+    with STATE_LOCK:
+        state_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = state_path.with_suffix(".tmp.json")
+        tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        tmp.replace(state_path)
 
-    body, ctype = encode_multipart({"purpose": "video_reference"}, [("file", file_path)])
+
+def upload_file_cached(
+    base_url: str,
+    api_key: str,
+    file_path: Path,
+    state: dict,
+    state_path: Path,
+) -> str:
+    digest = sha256_file(file_path)
+    with STATE_LOCK:
+        cache = state.setdefault("uploaded_files", {})
+        if digest in cache:
+            return cache[digest]["file_id"]
+
+    purpose = detect_purpose(file_path)
+    body, ctype = encode_multipart({"purpose": purpose}, [("file", file_path)])
     res = http_json(f"{base_url}/files", api_key, method="POST", raw_body=body, content_type=ctype)
     file_id = res.get("id") or res.get("file_id") or res.get("url")
     if not file_id:
         raise RuntimeError(f"Upload returned no id/url: {res}")
-    cache[digest] = {"file_id": file_id, "path": str(file_path), "uploaded_at": time.time()}
+
+    with STATE_LOCK:
+        state.setdefault("uploaded_files", {})[digest] = {
+            "file_id": file_id,
+            "purpose": purpose,
+            "path": str(file_path),
+            "uploaded_at": time.time(),
+        }
+    save_state(state_path, state)
     return file_id
 
 
@@ -133,14 +172,14 @@ def build_payload(
     extra_refs: list[str],
 ) -> dict:
     dur = int(shot["duration_sec"])
-    resolution = shot.get("resolution") or defaults.get("resolution", "768p")
+    mode = (shot.get("mode") or "t2va").lower()
     aspect_ratio = shot.get("aspect_ratio") or defaults.get("aspect_ratio", "16:9")
 
     if schema == "nested":
         inner: dict = {
             "prompt": shot["prompt"],
             "duration": dur,
-            "resolution": resolution,
+            "resolution": shot.get("resolution") or defaults.get("resolution", "768p"),
             "aspect_ratio": aspect_ratio,
         }
         if first_frame_ref:
@@ -151,32 +190,127 @@ def build_payload(
             inner["image_urls"] = extra_refs
         return {"model": model, "input": inner}
 
-    # Standard OpenAI-compatible flat /v1/videos payload
+    # Standard OpenAI-compatible /v1/videos payload.
+    # Frame-anchored modes (i2va/fl2va/l2va) use `image_reference`;
+    # multi-asset `full-reference` mode uses `references` (mutually exclusive).
     payload: dict = {
         "model": model,
         "prompt": shot["prompt"],
-        "seconds": str(dur),
-        "duration": dur,
-        "resolution": resolution,
+        "seconds": dur,
         "aspect_ratio": aspect_ratio,
     }
-    refs: list[dict[str, str]] = []
-    if first_frame_ref:
-        payload["input_reference"] = first_frame_ref
-        refs.append({"role": "first_frame", "file_id": first_frame_ref})
-    if last_frame_ref:
-        payload["last_frame_reference"] = last_frame_ref
-        refs.append({"role": "last_frame", "file_id": last_frame_ref})
-    for r in extra_refs:
-        refs.append({"role": "subject", "file_id": r})
-    if refs:
-        payload["references"] = refs
+
+    if mode == "full-reference":
+        ordered_imgs: list[str] = []
+        if first_frame_ref:
+            ordered_imgs.append(first_frame_ref)
+        for r in extra_refs:
+            if r not in ordered_imgs:
+                ordered_imgs.append(r)
+        if last_frame_ref and last_frame_ref not in ordered_imgs:
+            ordered_imgs.append(last_frame_ref)
+        if ordered_imgs:
+            payload["references"] = {"images": [{"file_id": fid} for fid in ordered_imgs]}
+    elif mode in ("i2va", "fl2va", "l2va"):
+        img_refs: list[dict[str, str]] = []
+        if first_frame_ref:
+            img_refs.append({"file_id": first_frame_ref, "role": "first_frame"})
+        if last_frame_ref:
+            img_refs.append({"file_id": last_frame_ref, "role": "last_frame"})
+        if img_refs:
+            payload["image_reference"] = img_refs
+
     return payload
 
 
-def save_state(state_path: Path, state: dict) -> None:
-    state_path.parent.mkdir(parents=True, exist_ok=True)
-    state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+def render_one_shot(
+    shot: dict,
+    manifest_dir: Path,
+    assets: dict[str, str],
+    defaults: dict,
+    model: str,
+    schema: str,
+    base_url: str,
+    api_key: str,
+    clips_dir: Path,
+    chained_dir: Path,
+    state: dict,
+    state_path: Path,
+    poll_interval: int,
+    force: bool,
+) -> tuple[str, str]:
+    sid = shot["id"]
+    out_mp4 = clips_dir / f"{sid}.mp4"
+    if out_mp4.exists() and out_mp4.stat().st_size > 10_000 and not force:
+        return sid, "skipped"
+
+    first_path = resolve_asset(manifest_dir, assets, shot["first_frame"]) if shot.get("first_frame") else None
+    last_path = resolve_asset(manifest_dir, assets, shot["last_frame"]) if shot.get("last_frame") else None
+    extra_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_images") or [])]
+
+    if shot.get("chain_from"):
+        prev_mp4 = clips_dir / f"{shot['chain_from']}.mp4"
+        if not prev_mp4.exists():
+            raise RuntimeError(f"[{sid}] Cannot chain from '{shot['chain_from']}': {prev_mp4} missing.")
+        first_path = extract_last_frame(prev_mp4, chained_dir / f"{sid}_from_{shot['chain_from']}.png")
+
+    # Resume polling an already-submitted active job if present and not forced
+    existing_job = None
+    with STATE_LOCK:
+        j = state.get("jobs", {}).get(sid)
+        if j and not force and j.get("video_id") and (j.get("status") or "").lower() not in ("failed", "cancelled", "error"):
+            existing_job = j["video_id"]
+
+    if existing_job:
+        video_id = existing_job
+        print(f"[{sid}] Resuming job {video_id}...", flush=True)
+    else:
+        first_ref = upload_file_cached(base_url, api_key, first_path, state, state_path) if first_path else None
+        last_ref = upload_file_cached(base_url, api_key, last_path, state, state_path) if last_path else None
+        extra_refs = [upload_file_cached(base_url, api_key, p, state, state_path) for p in extra_paths]
+
+        payload = build_payload(shot, defaults, model, schema, first_ref, last_ref, extra_refs)
+        print(
+            f"[{sid}] Submitting POST {base_url}/videos "
+            f"(model={model}, {shot['duration_sec']}s, {shot['category']}, {shot['mode']})...",
+            flush=True,
+        )
+        job = http_json(f"{base_url}/videos", api_key, method="POST", payload=payload)
+        video_id = job.get("id") or job.get("video_id")
+        if not video_id:
+            raise RuntimeError(f"[{sid}] API did not return a video job id: {job}")
+
+        with STATE_LOCK:
+            state.setdefault("jobs", {})[sid] = {
+                "video_id": video_id,
+                "model": model,
+                "status": job.get("status", "queued"),
+                "submitted_at": time.time(),
+            }
+        save_state(state_path, state)
+
+    started = time.time()
+    while True:
+        time.sleep(poll_interval)
+        status_obj = http_json(f"{base_url}/videos/{video_id}", api_key, method="GET")
+        st = (status_obj.get("status") or "").lower()
+        elapsed = int(time.time() - started)
+        with STATE_LOCK:
+            state.setdefault("jobs", {}).setdefault(sid, {})["status"] = st
+        save_state(state_path, state)
+        print(f"  [{sid}] job={video_id} status={st} ({elapsed}s)", flush=True)
+
+        if st in ("completed", "succeeded", "done"):
+            download_url = status_obj.get("download_url") or status_obj.get("url") or f"{base_url}/videos/{video_id}/content"
+            http_download(download_url, api_key, out_mp4)
+            with STATE_LOCK:
+                state["jobs"][sid]["output"] = str(out_mp4)
+                state["jobs"][sid]["completed_at"] = time.time()
+            save_state(state_path, state)
+            print(f"  [{sid}] Saved {out_mp4} ({out_mp4.stat().st_size:,} bytes)", flush=True)
+            return sid, "completed"
+        if st in ("failed", "cancelled", "error"):
+            raise RuntimeError(f"[{sid}] Generation failed: {status_obj}")
 
 
 def main() -> int:
@@ -184,8 +318,10 @@ def main() -> int:
     parser.add_argument("manifest", type=Path, help="Path to manifest.json")
     parser.add_argument("--dry-run", action="store_true", help="Print resolved API payloads without calling the network")
     parser.add_argument("--shots", type=str, default="", help="Comma-separated subset of shot IDs to render (e.g. s01,s02)")
+    parser.add_argument("--model", type=str, default="", help="Override VIDEO_MODEL / manifest model ID")
+    parser.add_argument("--concurrency", type=int, default=4, help="Max parallel video generation jobs (default: 4)")
     parser.add_argument("--force", action="store_true", help="Re-render clips even if already completed on disk")
-    parser.add_argument("--poll-interval", type=int, default=8, help="Polling interval in seconds")
+    parser.add_argument("--poll-interval", type=int, default=10, help="Polling interval in seconds")
     parser.add_argument("--schema", choices=["openai", "nested"], default=None, help="Override request body layout")
     args = parser.parse_args()
 
@@ -208,7 +344,7 @@ def main() -> int:
     selected = {s.strip() for s in args.shots.split(",") if s.strip()} if args.shots else None
     base_url = os.environ.get("VIDEO_API_BASE_URL", "").rstrip("/")
     api_key = os.environ.get("VIDEO_API_KEY", "")
-    model = os.environ.get("VIDEO_MODEL") or defaults.get("model", "minimax-h3")
+    model = args.model or os.environ.get("VIDEO_MODEL") or defaults.get("model", "minimax-h3")
     schema = args.schema or os.environ.get("VIDEO_API_SCHEMA", "openai")
 
     renders_dir = manifest_dir / "renders"
@@ -226,79 +362,90 @@ def main() -> int:
         return 2
 
     target_shots = [s for s in shots if s.get("category") != "title_card" and (selected is None or s["id"] in selected)]
-    print(f"Pipeline ready: {len(target_shots)} video clip(s) | model={model} | schema={schema} | dry_run={args.dry_run}")
+    print(
+        f"Pipeline ready: {len(target_shots)} video clip(s) | model={model} | schema={schema} "
+        f"| concurrency={args.concurrency} | dry_run={args.dry_run}",
+        flush=True,
+    )
 
-    for shot in target_shots:
-        sid = shot["id"]
-        out_mp4 = clips_dir / f"{sid}.mp4"
-
-        if out_mp4.exists() and not args.force and not args.dry_run:
-            print(f"[{sid}] SKIP (already rendered at {out_mp4})")
-            continue
-
-        # Resolve local reference paths
-        first_path = resolve_asset(manifest_dir, assets, shot["first_frame"]) if shot.get("first_frame") else None
-        last_path = resolve_asset(manifest_dir, assets, shot["last_frame"]) if shot.get("last_frame") else None
-        extra_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_images") or [])]
-
-        if shot.get("chain_from"):
-            prev_mp4 = clips_dir / f"{shot['chain_from']}.mp4"
-            if args.dry_run:
-                first_path = chained_dir / f"{sid}_from_{shot['chain_from']}.png"
-            else:
-                if not prev_mp4.exists():
-                    raise RuntimeError(f"[{sid}] Cannot chain from '{shot['chain_from']}': {prev_mp4} missing.")
-                first_path = extract_last_frame(prev_mp4, chained_dir / f"{sid}_from_{shot['chain_from']}.png")
-
-        if args.dry_run:
+    if args.dry_run:
+        for shot in target_shots:
+            sid = shot["id"]
+            first_path = resolve_asset(manifest_dir, assets, shot["first_frame"]) if shot.get("first_frame") else None
+            last_path = resolve_asset(manifest_dir, assets, shot["last_frame"]) if shot.get("last_frame") else None
+            extra_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_images") or [])]
             payload = build_payload(
                 shot, defaults, model, schema,
                 str(first_path) if first_path else None,
                 str(last_path) if last_path else None,
                 [str(p) for p in extra_paths],
             )
+            cond = "image_reference" if "image_reference" in payload else ("references" if "references" in payload else "text_only")
             print(
                 f"[DRY-RUN {sid}] act={shot.get('act')} cat={shot['category']:9s} "
-                f"dur={shot['duration_sec']:2d}s mode={shot['mode']:14s} "
-                f"refs={len(extra_paths) + int(bool(first_path)) + int(bool(last_path))} "
-                f"prompt_chars={len(payload.get('prompt') or payload.get('input', {}).get('prompt', ''))}"
+                f"dur={shot['duration_sec']:2d}s mode={shot['mode']:14s} cond={cond:15s}"
             )
-            continue
+        print("Done.")
+        return 0
 
-        first_ref = upload_file_cached(base_url, api_key, first_path, state) if first_path else None
-        last_ref = upload_file_cached(base_url, api_key, last_path, state) if last_path else None
-        extra_refs = [upload_file_cached(base_url, api_key, p, state) for p in extra_paths]
-        save_state(state_path, state)
+    # Pre-upload unique local assets once sequentially to avoid duplicate concurrent uploads
+    unique_paths: set[Path] = set()
+    for shot in target_shots:
+        if shot.get("first_frame"):
+            unique_paths.add(resolve_asset(manifest_dir, assets, shot["first_frame"]))
+        if shot.get("last_frame"):
+            unique_paths.add(resolve_asset(manifest_dir, assets, shot["last_frame"]))
+        for r in shot.get("reference_images") or []:
+            unique_paths.add(resolve_asset(manifest_dir, assets, r))
+    for p in sorted(unique_paths):
+        fid = upload_file_cached(base_url, api_key, p, state, state_path)
+        print(f"[UPLOAD] {p.name} -> {fid}", flush=True)
 
-        payload = build_payload(shot, defaults, model, schema, first_ref, last_ref, extra_refs)
-        print(f"[{sid}] Submitting POST {base_url}/videos ({shot['duration_sec']}s, {shot['category']}, {shot['mode']})...")
-        job = http_json(f"{base_url}/videos", api_key, method="POST", payload=payload)
-        video_id = job.get("id") or job.get("video_id")
-        if not video_id:
-            raise RuntimeError(f"[{sid}] API did not return a video job id: {job}")
+    # Split non-chained vs chained shots
+    independent = [s for s in target_shots if not s.get("chain_from")]
+    chained = [s for s in target_shots if s.get("chain_from")]
 
-        state["jobs"][sid] = {"video_id": video_id, "status": job.get("status", "queued"), "submitted_at": time.time()}
-        save_state(state_path, state)
+    failures: list[tuple[str, str]] = []
+    if independent:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.concurrency)) as pool:
+            futs = {
+                pool.submit(
+                    render_one_shot,
+                    shot, manifest_dir, assets, defaults, model, schema,
+                    base_url, api_key, clips_dir, chained_dir,
+                    state, state_path, args.poll_interval, args.force,
+                ): shot["id"]
+                for shot in independent
+            }
+            for fut in concurrent.futures.as_completed(futs):
+                sid = futs[fut]
+                try:
+                    _, outcome = fut.result()
+                    print(f"[RESULT {sid}] {outcome}", flush=True)
+                except Exception as exc:
+                    print(f"[ERROR {sid}] {exc}", file=sys.stderr, flush=True)
+                    failures.append((sid, str(exc)))
 
-        # Poll until completed/failed
-        while True:
-            time.sleep(args.poll_interval)
-            status_obj = http_json(f"{base_url}/videos/{video_id}", api_key, method="GET")
-            st = (status_obj.get("status") or "").lower()
-            state["jobs"][sid]["status"] = st
-            save_state(state_path, state)
-            print(f"  [{sid}] job={video_id} status={st}")
-            if st in ("completed", "succeeded", "done"):
-                download_url = status_obj.get("download_url") or status_obj.get("url") or f"{base_url}/videos/{video_id}/content"
-                http_download(download_url, api_key, out_mp4)
-                state["jobs"][sid]["output"] = str(out_mp4)
-                save_state(state_path, state)
-                print(f"  [{sid}] Saved {out_mp4}")
-                break
-            if st in ("failed", "cancelled", "error"):
-                raise RuntimeError(f"[{sid}] Generation failed: {status_obj}")
+    for shot in chained:
+        sid = shot["id"]
+        try:
+            _, outcome = render_one_shot(
+                shot, manifest_dir, assets, defaults, model, schema,
+                base_url, api_key, clips_dir, chained_dir,
+                state, state_path, args.poll_interval, args.force,
+            )
+            print(f"[RESULT {sid}] {outcome}", flush=True)
+        except Exception as exc:
+            print(f"[ERROR {sid}] {exc}", file=sys.stderr, flush=True)
+            failures.append((sid, str(exc)))
 
-    print("Done.")
+    if failures:
+        print(f"\nFinished with {len(failures)} failure(s):", file=sys.stderr)
+        for sid, msg in failures:
+            print(f"  {sid}: {msg}", file=sys.stderr)
+        return 1
+
+    print("\nAll requested clips completed cleanly.")
     return 0
 
 
