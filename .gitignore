@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+outputs/
+renders/
+tmp/
+*.mp4
+*.mov
+*.wav
+*.png
+*.jpg
+!docs/
