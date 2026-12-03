@@ -21,6 +21,8 @@ from pathlib import Path
 from validate_manifest import resolve_asset, validate_manifest
 
 STATE_LOCK = threading.Lock()
+SUBMIT_LOCK = threading.Lock()
+LAST_SUBMIT_TS = 0.0
 
 
 def load_dotenv(start_dir: Path) -> None:
@@ -80,6 +82,7 @@ def http_json(
     raw_body: bytes | None = None,
     content_type: str | None = None,
     timeout: int = 120,
+    max_retries: int = 8,
 ) -> dict:
     headers = {"Authorization": f"Bearer {api_key}"}
     data = raw_body
@@ -89,13 +92,30 @@ def http_json(
     elif content_type:
         headers["Content-Type"] = content_type
 
-    req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        detail = e.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"HTTP {e.code} {method} {url}: {detail}") from e
+    for attempt in range(max_retries + 1):
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            detail = e.read().decode("utf-8", errors="replace")
+            if e.code in (429, 502, 503, 504) and attempt < max_retries:
+                wait_sec = 20
+                retry_after = e.headers.get("Retry-After") if e.headers else None
+                if retry_after and retry_after.isdigit():
+                    wait_sec = max(5, int(retry_after) + 2)
+                else:
+                    import re
+                    m = re.search(r"in\s+(\d+)\s+seconds?", detail, re.IGNORECASE)
+                    if m:
+                        wait_sec = max(5, int(m.group(1)) + 3)
+                    else:
+                        wait_sec = min(65, 15 * (attempt + 1))
+                print(f"  [RETRY {e.code}] {method} {url} -> waiting {wait_sec}s (attempt {attempt + 1}/{max_retries})...", flush=True)
+                time.sleep(wait_sec)
+                continue
+            raise RuntimeError(f"HTTP {e.code} {method} {url}: {detail}") from e
+    raise RuntimeError(f"Exhausted retries for {method} {url}")
 
 
 def http_download(url: str, api_key: str, dest: Path, timeout: int = 300) -> None:
@@ -343,7 +363,7 @@ def main() -> int:
     parser.add_argument("--dry-run", action="store_true", help="Print resolved API payloads without calling the network")
     parser.add_argument("--shots", type=str, default="", help="Comma-separated subset of shot IDs to render (e.g. s01,s02)")
     parser.add_argument("--model", type=str, default="", help="Override VIDEO_MODEL / manifest model ID")
-    parser.add_argument("--concurrency", type=int, default=4, help="Max parallel video generation jobs (default: 4)")
+    parser.add_argument("--concurrency", type=int, default=2, help="Max parallel video generation jobs (default: 2)")
     parser.add_argument("--force", action="store_true", help="Re-render clips even if already completed on disk")
     parser.add_argument("--poll-interval", type=int, default=10, help="Polling interval in seconds")
     parser.add_argument("--schema", choices=["openai", "nested"], default=None, help="Override request body layout")
