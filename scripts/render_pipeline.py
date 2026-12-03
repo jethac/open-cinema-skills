@@ -131,6 +131,28 @@ def save_state(state_path: Path, state: dict) -> None:
         tmp.replace(state_path)
 
 
+def normalize_reference_image(src: Path, cache_dir: Path) -> Path:
+    """Strip bloated EXIF/ICC metadata into a clean baseline JPEG so strict header sniffers never fail."""
+    if detect_purpose(src) != "vision":
+        return src
+    digest = sha256_file(src)[:12]
+    out = cache_dir / f"{src.stem}_{digest}.jpg"
+    if out.exists() and out.stat().st_size > 1000:
+        return out
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-i", str(src),
+        "-map_metadata", "-1",
+        "-pix_fmt", "yuvj420p",
+        "-q:v", "2",
+        str(out),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True)
+    if proc.returncode != 0 or not out.exists():
+        return src
+    return out
+
+
 def upload_file_cached(
     base_url: str,
     api_key: str,
@@ -138,14 +160,15 @@ def upload_file_cached(
     state: dict,
     state_path: Path,
 ) -> str:
-    digest = sha256_file(file_path)
+    upload_path = normalize_reference_image(file_path, state_path.parent / "normalized_refs")
+    digest = sha256_file(upload_path)
     with STATE_LOCK:
         cache = state.setdefault("uploaded_files", {})
         if digest in cache:
             return cache[digest]["file_id"]
 
-    purpose = detect_purpose(file_path)
-    body, ctype = encode_multipart({"purpose": purpose}, [("file", file_path)])
+    purpose = detect_purpose(upload_path)
+    body, ctype = encode_multipart({"purpose": purpose}, [("file", upload_path)])
     res = http_json(f"{base_url}/files", api_key, method="POST", raw_body=body, content_type=ctype)
     file_id = res.get("id") or res.get("file_id") or res.get("url")
     if not file_id:
@@ -155,7 +178,8 @@ def upload_file_cached(
         state.setdefault("uploaded_files", {})[digest] = {
             "file_id": file_id,
             "purpose": purpose,
-            "path": str(file_path),
+            "path": str(upload_path),
+            "source_path": str(file_path),
             "uploaded_at": time.time(),
         }
     save_state(state_path, state)
