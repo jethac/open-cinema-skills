@@ -31,7 +31,7 @@ def esc_text(text: str) -> str:
     return (
         text.replace("\\", "\\\\")
         .replace(":", "\\:")
-        .replace("'", "\\'")
+        .replace("'", "\u2019")
         .replace("%", "\\%")
         .replace(",", "\\,")
     )
