@@ -21,7 +21,7 @@ git clone https://github.com/jethac/open-cinema-skills.git
 
 ---
 
-## Skills Included (13)
+## Skills Included (15)
 
 | Stage | Skill | Path | Purpose |
 |---|---|---|---|
@@ -34,9 +34,11 @@ git clone https://github.com/jethac/open-cinema-skills.git
 | **Prompting** | **MiniMax H3 Prompter** | [`skills/minimax-h3-prompter/SKILL.md`](skills/minimax-h3-prompter/SKILL.md) | Exact MiniMax H3 schema compiler (`T2VA`, `I2VA`, `FL2VA`, `L2VA`, 6-section `Full-Reference`), `M(D)/P(D)` shot budgets, dialogue ceilings, and audio layers. |
 | **Narrated** | **Faceless Video** | [`skills/faceless-video/SKILL.md`](skills/faceless-video/SKILL.md) | End-to-end narrated explainers, stories, documentaries, and presenter composites with 15 local `ffmpeg`/Python timeline & caption scripts + `generate_tts.py`. |
 | **QA** | **Shot QC** | [`skills/shot-qc/SKILL.md`](skills/shot-qc/SKILL.md) | Automated duration, black-frame, freeze-frame, and silence checks + 3-frame strips + targeted re-roll commands. |
+| **V2V Edit** | **Editing Room** | [`skills/editing-room/SKILL.md`](skills/editing-room/SKILL.md) | Auto scene-split footage (up to 10+ min), stack non-destructive per-shot V2V layers (`swap_person`, `change_angle`, `change_location`, `move_camera`, `relight`, `inpaint`, `upscale`, `reframe`), and reassemble frame-accurately. |
 | **Local GPU** | **ComfyUI Post-Prod** | [`skills/comfy-postprod/SKILL.md`](skills/comfy-postprod/SKILL.md) | Stdlib `comfy_runner.py` + verified API JSON templates for SeedVR2 4K video upscaling, video inpaint/object removal, and video relighting. |
 | **Post-Prod** | **Subtitles & Captions** | [`skills/subtitles-and-captions/SKILL.md`](skills/subtitles-and-captions/SKILL.md) | Auto-extract timed `.srt` files from `<d>[Lang] ...</d>` manifest lines, style presets, and `ffmpeg` caption burn-in. |
 | **Post-Prod** | **Trailer Assembly** | [`skills/trailer-assembly/SKILL.md`](skills/trailer-assembly/SKILL.md) | Resumable concurrent batch rendering (image/video/audio refs), HUD overlays, audio crossfades, 1080p/4K upscaling, LUT/grain, `9:16` vertical cuts, and contact sheets. |
+| **NLE** | **NLE Interop (OTIO)** | [`skills/nle-interop/SKILL.md`](skills/nle-interop/SKILL.md) | Pure-stdlib `export_otio.py` exporting `.otio` multi-track timelines (V1+A1, markers, prompt metadata) directly into DaVinci Resolve, Kdenlive, Premiere, and Final Cut. |
 | **Packaging** | **Thumbnail & Key Art** | [`skills/thumbnail-keyart/SKILL.md`](skills/thumbnail-keyart/SKILL.md) | Steam capsules, `16:9` YouTube thumbnails, and `9:16` vertical covers with typography-safe zones and `ffmpeg` text baking. |
 
 ---
@@ -75,10 +77,19 @@ python scripts/assemble_trailer.py path/to/manifest.json \
   --crossfade-audio 0.15 --auto-subtitles --burn-subtitles --upscale 1080p --contact-sheet
 ```
 
-### 4. Local ComfyUI post-prod & narrated TTS
+### 4. Local ComfyUI post-prod, Editing Room & OTIO NLE export
 ```bash
+# Export editable multi-track .otio project for DaVinci Resolve / Kdenlive
+python scripts/export_otio.py path/to/manifest.json --output path/to/project.otio
+
+# Non-destructive shot-level V2V Editing Room on any existing footage
+python scripts/editing_room.py split raw_cut.mp4 --out-dir edit_session
+python scripts/editing_room.py add-layer edit_session/edit_session.json --shot shot_002 --op relight --prompt "Warm golden dusk" --backend comfy
+python scripts/editing_room.py render edit_session/edit_session.json --dry-run
+python scripts/editing_room.py reassemble edit_session/edit_session.json --output edited_master.mp4
+
+# ComfyUI & TTS standalone runners
 python scripts/comfy_runner.py --preflight
-python scripts/comfy_runner.py --workflow skills/comfy-postprod/workflows/seedvr2_upscale.json --input clip.mp4 --output clip_4k.mp4 --dry-run
 python scripts/generate_tts.py --text "Welcome to Cedar Valley." --output vo.mp3 --dry-run
 ```
 

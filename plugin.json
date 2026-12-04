@@ -1,7 +1,7 @@
 {
   "name": "open-cinema-skills",
-  "version": "0.3.0",
-  "description": "Vendor-neutral open agent skills for cinema direction, pre-production stills, MiniMax H3 prompting, narrated explainers, local-GPU LoRA identity training (16 GB to 128 GB unified memory), ComfyUI post-production, shot QC, subtitles, and multi-minute trailer mastering.",
+  "version": "0.4.0",
+  "description": "Vendor-neutral open agent skills for cinema direction, pre-production stills, MiniMax H3 prompting, narrated explainers, local-GPU LoRA identity training, ComfyUI post-production, shot QC, non-destructive V2V Editing Room, OpenTimelineIO NLE round-tripping, subtitles, and multi-minute trailer mastering.",
   "license": "MIT",
   "skills": [
     "skills/film-director",
@@ -13,9 +13,11 @@
     "skills/minimax-h3-prompter",
     "skills/faceless-video",
     "skills/shot-qc",
+    "skills/editing-room",
     "skills/comfy-postprod",
     "skills/subtitles-and-captions",
     "skills/trailer-assembly",
+    "skills/nle-interop",
     "skills/thumbnail-keyart"
   ]
 }

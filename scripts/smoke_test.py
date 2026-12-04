@@ -243,10 +243,71 @@ def main() -> int:
                 check=True,
             )
 
+        # 9. OpenTimelineIO (.otio) export check
+        otio_path = work / "smoke.otio"
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "export_otio.py"),
+                str(manifest_path),
+                "--output", str(otio_path),
+            ],
+            check=True,
+        )
+        otio_doc = json.loads(otio_path.read_text(encoding="utf-8"))
+        assert otio_doc.get("OTIO_SCHEMA") == "Timeline.1", "Invalid OTIO root schema"
+        assert len(otio_doc["tracks"]["children"][0]["children"]) == 3, "Expected 3 V1 clips in OTIO"
+
+        # 10. Open Editing Room offline split -> add-layer -> render --dry-run -> reassemble
+        edit_dir = work / "edit_room"
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "editing_room.py"),
+                "split", str(out_mp4),
+                "--out-dir", str(edit_dir),
+                "--threshold", "0.3",
+                "--min-shot-sec", "1.5",
+            ],
+            check=True,
+        )
+        session_json = edit_dir / "edit_session.json"
+        session_data = json.loads(session_json.read_text(encoding="utf-8"))
+        first_shot_id = session_data["shots"][0]["id"]
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "editing_room.py"),
+                "add-layer", str(session_json),
+                "--shot", first_shot_id,
+                "--op", "relight",
+                "--prompt", "Warm dusk tungsten light",
+                "--backend", "comfy",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "editing_room.py"),
+                "render", str(session_json),
+                "--dry-run",
+            ],
+            check=True,
+        )
+        reassembled = work / "edit_room_reassembled.mp4"
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "editing_room.py"),
+                "reassemble", str(session_json),
+                "--output", str(reassembled),
+            ],
+            check=True,
+        )
+        assert reassembled.exists() and reassembled.stat().st_size > 10_000, "Editing room reassembly failed"
+
         print(
-            f"\nSMOKE TEST PASS (ALL v0.3 SCRIPTS): "
+            f"\nSMOKE TEST PASS (ALL v0.4 SCRIPTS): "
             f"16:9={vstream16['width']}x{vstream16['height']} ({dur16:.2f}s), "
             f"9:16={vstream9['width']}x{vstream9['height']}, "
+            f"otio_clips={len(otio_doc['tracks']['children'][0]['children'])}, "
+            f"edit_room_shots={len(session_data['shots'])}, "
             f"contact_sheet={sheet.stat().st_size} bytes"
         )
         return 0
