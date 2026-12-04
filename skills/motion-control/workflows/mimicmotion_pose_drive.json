@@ -1,0 +1,117 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Character Hero Plate"
+    },
+    "inputs": {
+      "image": "__PORTRAIT_IMAGE__",
+      "upload": "image"
+    }
+  },
+  "2": {
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Load Driving Motion Video"
+    },
+    "inputs": {
+      "video": "__DRIVING_VIDEO__",
+      "force_rate": 24,
+      "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "AnimateDiff"
+    }
+  },
+  "3": {
+    "class_type": "DWPreprocessor",
+    "_meta": {
+      "title": "Extract DWPose Skeleton"
+    },
+    "inputs": {
+      "image": ["2", 0],
+      "detect_hand": "enable",
+      "detect_body": "enable",
+      "detect_face": "enable",
+      "resolution": 576,
+      "bbox_detector": "yolox_l.onnx",
+      "pose_estimator": "dw-ll_ucoco_384.onnx"
+    }
+  },
+  "4": {
+    "class_type": "DownloadAndLoadMimicMotionModel",
+    "_meta": {
+      "title": "Load MimicMotion Model"
+    },
+    "inputs": {
+      "model": "MimicMotionMergedUnet_1-1-fp16.safetensors",
+      "precision": "fp16"
+    }
+  },
+  "5": {
+    "class_type": "MimicMotionGetPoses",
+    "_meta": {
+      "title": "Align Reference and Driving Poses"
+    },
+    "inputs": {
+      "ref_image": ["1", 0],
+      "pose_images": ["3", 0],
+      "include_body": true,
+      "include_hand": true,
+      "include_face": true
+    }
+  },
+  "6": {
+    "class_type": "MimicMotionSampler",
+    "_meta": {
+      "title": "MimicMotion Pose Sampler"
+    },
+    "inputs": {
+      "mimic_pipeline": ["4", 0],
+      "ref_image": ["1", 0],
+      "pose_images": ["5", 0],
+      "steps": 25,
+      "cfg_min": 2.0,
+      "cfg_max": 2.0,
+      "seed": 42,
+      "fps": 24,
+      "noise_aug_strength": 0.0,
+      "context_size": 16,
+      "context_overlap": 6,
+      "keep_model_loaded": false
+    }
+  },
+  "7": {
+    "class_type": "MimicMotionDecode",
+    "_meta": {
+      "title": "Decode Motion Frames"
+    },
+    "inputs": {
+      "mimic_pipeline": ["4", 0],
+      "samples": ["6", 0],
+      "decode_chunk_size": 4
+    }
+  },
+  "8": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Motion-Driven Video"
+    },
+    "inputs": {
+      "images": ["7", 0],
+      "audio": ["2", 2],
+      "frame_rate": 24.0,
+      "loop_count": 0,
+      "filename_prefix": "__OUTPUT_PREFIX__",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 17,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

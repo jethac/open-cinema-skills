@@ -1,0 +1,89 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Portrait Image"
+    },
+    "inputs": {
+      "image": "__PORTRAIT_IMAGE__",
+      "upload": "image"
+    }
+  },
+  "2": {
+    "class_type": "LoadAudio",
+    "_meta": {
+      "title": "Load Speech Audio"
+    },
+    "inputs": {
+      "audio": "__AUDIO_PATH__"
+    }
+  },
+  "3": {
+    "class_type": "ImageScale",
+    "_meta": {
+      "title": "Normalize Portrait Resolution"
+    },
+    "inputs": {
+      "image": ["1", 0],
+      "upscale_method": "lanczos",
+      "width": 768,
+      "height": 1024,
+      "crop": "center"
+    }
+  },
+  "4": {
+    "class_type": "RepeatImageBatch",
+    "_meta": {
+      "title": "Expand Portrait Frames"
+    },
+    "inputs": {
+      "image": ["3", 0],
+      "amount": 150
+    }
+  },
+  "5": {
+    "class_type": "VideoLengthAdjuster",
+    "_meta": {
+      "title": "Align Video and Audio Length"
+    },
+    "inputs": {
+      "images": ["4", 0],
+      "audio": ["2", 0],
+      "mode": "pingpong",
+      "fps": 25.0,
+      "silent_padding_sec": 0.25
+    }
+  },
+  "6": {
+    "class_type": "LatentSyncNode",
+    "_meta": {
+      "title": "LatentSync Lip Sync"
+    },
+    "inputs": {
+      "images": ["5", 0],
+      "audio": ["5", 1],
+      "seed": 42,
+      "lips_expression": 1.5,
+      "inference_steps": 20
+    }
+  },
+  "7": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Lip-Synced Video"
+    },
+    "inputs": {
+      "images": ["6", 0],
+      "audio": ["5", 1],
+      "frame_rate": 25.0,
+      "loop_count": 0,
+      "filename_prefix": "__OUTPUT_PREFIX__",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 17,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

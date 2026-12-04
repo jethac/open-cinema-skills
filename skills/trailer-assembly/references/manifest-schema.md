@@ -59,8 +59,8 @@ Every multi-minute film or trailer is driven by a single version-controlled `man
 - `title_card`: Required object on `title_card` shots:
   ```json
   {
-    "headline": "ARBOREAL",
-    "subtitle": "BUILD THE VALLEY. BREAK THE SYNDICATE.",
+    "headline": "CEDAR VALLEY",
+    "subtitle": "BUILD THE VALLEY. REVEAL THE STORY.",
     "bg_color": "0x0B1012"
   }
   ```

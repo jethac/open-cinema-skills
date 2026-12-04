@@ -1,0 +1,105 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Portrait Image"
+    },
+    "inputs": {
+      "image": "__PORTRAIT_IMAGE__",
+      "upload": "image"
+    }
+  },
+  "2": {
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Load Driving Motion Video"
+    },
+    "inputs": {
+      "video": "__DRIVING_VIDEO__",
+      "force_rate": 25,
+      "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "AnimateDiff"
+    }
+  },
+  "3": {
+    "class_type": "LoadAudio",
+    "_meta": {
+      "title": "Load Speech Audio"
+    },
+    "inputs": {
+      "audio": "__AUDIO_PATH__"
+    }
+  },
+  "4": {
+    "class_type": "DownloadAndLoadLivePortraitModels",
+    "_meta": {
+      "title": "Load LivePortrait Models"
+    },
+    "inputs": {
+      "precision": "fp16",
+      "mode": "human"
+    }
+  },
+  "5": {
+    "class_type": "LivePortraitCropper",
+    "_meta": {
+      "title": "Crop Source Portrait"
+    },
+    "inputs": {
+      "pipeline": ["4", 0],
+      "source_image": ["1", 0],
+      "dsize": 512,
+      "scale": 2.3,
+      "vx_ratio": 0.0,
+      "vy_ratio": -0.125,
+      "face_index": 0,
+      "face_index_order": "large-small",
+      "rotate": true
+    }
+  },
+  "6": {
+    "class_type": "LivePortraitProcess",
+    "_meta": {
+      "title": "LivePortrait Expression Transfer"
+    },
+    "inputs": {
+      "pipeline": ["4", 0],
+      "crop_info": ["5", 1],
+      "source_image": ["1", 0],
+      "driving_images": ["2", 0],
+      "lip_zero": false,
+      "lip_zero_threshold": 0.03,
+      "stitching": true,
+      "relative_motion": true,
+      "driving_smooth_observation_variance": 3e-07,
+      "delta_multiplier": 1.0,
+      "mismatch_method": "constant",
+      "expression_friendly": true,
+      "expression_multiplier": 1.0
+    }
+  },
+  "7": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Animated Avatar Video"
+    },
+    "inputs": {
+      "images": ["6", 0],
+      "audio": ["3", 0],
+      "frame_rate": 25.0,
+      "loop_count": 0,
+      "filename_prefix": "__OUTPUT_PREFIX__",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 17,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

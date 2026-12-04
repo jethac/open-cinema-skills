@@ -302,8 +302,109 @@ def main() -> int:
         )
         assert reassembled.exists() and reassembled.stat().st_size > 10_000, "Editing room reassembly failed"
 
+        # 11. v0.5 checks: plugin.json skills, Resolve & Kdenlive bridges, Storyboard, VFX, Avatar Lipsync, Motion Control, Studio Server
+        plugin = json.loads((SCRIPTS_DIR.parent / "plugin.json").read_text(encoding="utf-8"))
+        for skill_rel in plugin["skills"]:
+            assert (SCRIPTS_DIR.parent / skill_rel / "SKILL.md").exists(), f"Missing SKILL.md: {skill_rel}"
+
+        # DaVinci Resolve mock bridge + Kdenlive native MLT XML bridge
+        mock_state = work / "resolve_mock.json"
+        subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "resolve_bridge.py"), "status", "--mock", "--mock-state", str(mock_state)],
+            check=True,
+        )
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "resolve_bridge.py"),
+                "generate-at-playhead",
+                "--prompt", "Rainy dawn establishing push-in",
+                "--duration", "6",
+                "--dry-run", "--mock", "--mock-state", str(mock_state),
+            ],
+            check=True,
+        )
+        kdenlive_out = work / "smoke.kdenlive"
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "kdenlive_bridge.py"),
+                "--manifest", str(manifest_path),
+                "--output", str(kdenlive_out),
+            ],
+            check=True,
+        )
+        assert kdenlive_out.exists() and "<mlt" in kdenlive_out.read_text(encoding="utf-8"), "Invalid .kdenlive XML"
+
+        # Storyboard Studio HTML board + VFX/Code-to-Motion dry-run
+        sb_html = work / "storyboard.html"
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "build_storyboard.py"),
+                "--manifest", str(manifest_path),
+                "--output", str(sb_html),
+            ],
+            check=True,
+        )
+        assert sb_html.exists() and sb_html.stat().st_size > 2_000, "Storyboard HTML too small"
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "render_motion_gfx.py"),
+                "kinetic-title",
+                "--headline", "OPEN CINEMA",
+                "--subtitle", "SMOKE TEST",
+                "--output", str(work / "kinetic.mp4"),
+                "--dry-run",
+            ],
+            check=True,
+        )
+
+        # Avatar/Lipsync + Motion Control/Recast dry-runs & ComfyUI workflow JSON checks
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "lipsync_pipeline.py"),
+                "--portrait", str(anchor),
+                "--script", "Testing the open avatar presenter pipeline.",
+                "--format", "vlog",
+                "--dry-run",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "motion_transfer.py"),
+                "drive",
+                "--character", str(anchor),
+                "--motion-video", str(clips_dir / "s01.mp4"),
+                "--backend", "comfy",
+                "--dry-run",
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "motion_transfer.py"),
+                "recast",
+                "--source-video", str(clips_dir / "s01.mp4"),
+                "--target-character", str(anchor),
+                "--emit-editing-room-layer",
+                "--dry-run",
+            ],
+            check=True,
+        )
+        for wf_sub in ("avatar-lipsync", "motion-control"):
+            for wf in sorted((SCRIPTS_DIR.parent / "skills" / wf_sub / "workflows").glob("*.json")):
+                parsed = json.loads(wf.read_text(encoding="utf-8"))
+                assert isinstance(parsed, dict) and parsed, f"Invalid ComfyUI workflow JSON: {wf}"
+
+        # Open Cinema Studio server CLI/UI presence check
+        subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "studio_server.py"), "--help"],
+            check=True, capture_output=True,
+        )
+        for ui_file in ("index.html", "studio.css", "studio.js"):
+            assert (SCRIPTS_DIR.parent / "ui" / "studio" / ui_file).exists(), f"Missing Studio UI file: {ui_file}"
+
         print(
-            f"\nSMOKE TEST PASS (ALL v0.4 SCRIPTS): "
+            f"\nSMOKE TEST PASS (ALL v0.5 SCRIPTS, {len(plugin['skills'])} SKILLS): "
             f"16:9={vstream16['width']}x{vstream16['height']} ({dur16:.2f}s), "
             f"9:16={vstream9['width']}x{vstream9['height']}, "
             f"otio_clips={len(otio_doc['tracks']['children'][0]['children'])}, "

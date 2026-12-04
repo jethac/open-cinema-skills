@@ -1,0 +1,170 @@
+{
+  "1": {
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Load Source Video"
+    },
+    "inputs": {
+      "video": "__DRIVING_VIDEO__",
+      "force_rate": 24,
+      "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "AnimateDiff"
+    }
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Target Character"
+    },
+    "inputs": {
+      "image": "__PORTRAIT_IMAGE__",
+      "upload": "image"
+    }
+  },
+  "3": {
+    "class_type": "DownloadAndLoadSAM2Model",
+    "_meta": {
+      "title": "Load SAM2 Subject Segmenter"
+    },
+    "inputs": {
+      "model": "sam2.1_hiera_base_plus.safetensors",
+      "segmentor": "video",
+      "device": "cuda",
+      "precision": "bf16"
+    }
+  },
+  "4": {
+    "class_type": "Sam2Segmentation",
+    "_meta": {
+      "title": "Segment Source Subject Mask"
+    },
+    "inputs": {
+      "sam2_model": ["3", 0],
+      "image": ["1", 0],
+      "coordinates_positive": "[{\"x\": 640, \"y\": 360}]",
+      "coordinates_negative": "[]",
+      "individual_objects": false,
+      "keep_model_loaded": false
+    }
+  },
+  "5": {
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Wan 2.2 VACE Diffusion Model"
+    },
+    "inputs": {
+      "unet_name": "wan2.2_vace_14B_fp16.safetensors",
+      "weight_dtype": "fp8_e4m3fn"
+    }
+  },
+  "6": {
+    "class_type": "CLIPLoader",
+    "_meta": {
+      "title": "Load UMT5 Text Encoder"
+    },
+    "inputs": {
+      "clip_name": "umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+      "type": "wan"
+    }
+  },
+  "7": {
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Wan VAE"
+    },
+    "inputs": {
+      "vae_name": "wan_2.1_vae.safetensors"
+    }
+  },
+  "8": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive Recast Prompt"
+    },
+    "inputs": {
+      "clip": ["6", 0],
+      "text": "Replace the masked subject with the target character from the reference image, preserving exact motion timing, camera movement, scene lighting, and background architecture."
+    }
+  },
+  "9": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative Recast Prompt"
+    },
+    "inputs": {
+      "clip": ["6", 0],
+      "text": "flicker, identity drift, distorted hands, background alteration, overexposed skin"
+    }
+  },
+  "10": {
+    "class_type": "WanVaceToVideo",
+    "_meta": {
+      "title": "Wan VACE Recast Conditioning"
+    },
+    "inputs": {
+      "positive": ["8", 0],
+      "negative": ["9", 0],
+      "vae": ["7", 0],
+      "control_video": ["1", 0],
+      "control_masks": ["4", 0],
+      "reference_image": ["2", 0],
+      "width": 1280,
+      "height": 720,
+      "length": 81,
+      "batch_size": 1,
+      "strength": 1.0
+    }
+  },
+  "11": {
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "Wan VACE Recast Sampler"
+    },
+    "inputs": {
+      "model": ["5", 0],
+      "positive": ["10", 0],
+      "negative": ["10", 1],
+      "latent_image": ["10", 2],
+      "seed": 42,
+      "steps": 25,
+      "cfg": 5.0,
+      "sampler_name": "uni_pc",
+      "scheduler": "simple",
+      "denoise": 1.0
+    }
+  },
+  "12": {
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "Decode Recast Frames"
+    },
+    "inputs": {
+      "samples": ["11", 0],
+      "vae": ["7", 0]
+    }
+  },
+  "13": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Recast Video"
+    },
+    "inputs": {
+      "images": ["12", 0],
+      "audio": ["1", 2],
+      "frame_rate": 24.0,
+      "loop_count": 0,
+      "filename_prefix": "__OUTPUT_PREFIX__",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 17,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

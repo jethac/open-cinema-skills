@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open Cinema Studio</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none'%3E%3Crect x='2.5' y='4.5' width='19' height='15' rx='2.5' fill='%230b0d11' stroke='%23edf1f7' stroke-width='1.8'/%3E%3Ccircle cx='12' cy='12' r='3.5' stroke='%2338bdf8' stroke-width='1.8'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/studio.css" />
+</head>
+<body>
+  <div id="app" class="studio-shell">
+    <!-- Top Studio Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <svg class="brand-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="2.5" y="4.5" width="19" height="15" rx="2.5" stroke="currentColor" stroke-width="1.6" />
+            <circle cx="12" cy="12" r="3.4" stroke="#38bdf8" stroke-width="1.6" />
+            <line x1="6" y1="4.5" x2="6" y2="19.5" stroke="currentColor" stroke-width="1.2" opacity="0.45" />
+            <line x1="18" y1="4.5" x2="18" y2="19.5" stroke="currentColor" stroke-width="1.2" opacity="0.45" />
+          </svg>
+          <span class="brand-name">OPEN CINEMA</span>
+        </div>
+        <span class="topbar-sep"></span>
+        <div class="project-meta">
+          <span id="project-title" class="project-title" title="Loading project...">Loading project...</span>
+          <span id="dirty-dot" class="dirty-dot hidden" title="Unsaved manifest edits"></span>
+        </div>
+      </div>
+
+      <nav class="workspace-tabs" role="tablist" aria-label="Studio Workspaces">
+        <button class="tab-btn active" data-tab="timeline" role="tab" aria-selected="true">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.5" y="3" width="5" height="3.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="8" y="3" width="6.5" height="3.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="1.5" y="9" width="8.5" height="3.5" rx="1" stroke="currentColor" stroke-width="1.3"/><line x1="6.5" y1="1.5" x2="6.5" y2="14.5" stroke="#38bdf8" stroke-width="1.3"/></svg>
+          <span>Timeline NLE</span>
+          <kbd>1</kbd>
+        </button>
+        <button class="tab-btn" data-tab="storyboard" role="tab" aria-selected="false">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="1.5" y="2" width="5.5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2" width="5.5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="1.5" y="9" width="5.5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5.5" height="5" rx="1" stroke="currentColor" stroke-width="1.3"/></svg>
+          <span>Storyboard Studio</span>
+          <kbd>2</kbd>
+        </button>
+        <button class="tab-btn" data-tab="editing-room" role="tab" aria-selected="false">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M2 5.5L8 2.5L14 5.5L8 8.5L2 5.5Z" stroke="currentColor" stroke-width="1.3"/><path d="M2 8.8L8 11.8L14 8.8" stroke="currentColor" stroke-width="1.3"/><path d="M2 11.8L8 14.5L14 11.8" stroke="#38bdf8" stroke-width="1.3"/></svg>
+          <span>Editing Room</span>
+          <kbd>3</kbd>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="ratio-meter" id="ratio-meter" title="Total duration and gameplay ratio">
+          <div class="ratio-labels">
+            <span id="metric-duration" class="mono">00:00</span>
+            <span class="ratio-dot">·</span>
+            <span id="metric-gp" class="mono gp-ok">0% GP</span>
+            <span class="ratio-dot">·</span>
+            <span id="metric-rendered" class="mono muted">0/0</span>
+          </div>
+          <div class="ratio-bar">
+            <div id="ratio-bar-gp" class="ratio-seg-gp" style="width: 0%"></div>
+            <div id="ratio-bar-cin" class="ratio-seg-cin" style="width: 0%"></div>
+            <div id="ratio-bar-tc" class="ratio-seg-tc" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <button id="btn-open-cmdj" class="btn btn-accent" title="Compose shot at playhead (Ctrl+J / Cmd+J)">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5V13.5M2.5 8H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <span>Generate</span>
+          <kbd>Ctrl+J</kbd>
+        </button>
+
+        <button id="btn-export-otio" class="btn btn-subtle" title="Export OpenTimelineIO (.otio) for DaVinci Resolve / Kdenlive">
+          <span>Export .otio</span>
+        </button>
+
+        <button id="btn-save-manifest" class="btn btn-primary" title="Validate and save manifest.json (with .bak safety)">
+          <span>Save</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspaces Container -->
+    <main class="workspace-body">
+      <!-- ==================== TAB 1: TIMELINE NLE ==================== -->
+      <section id="view-timeline" class="workspace-view active">
+        <div class="nle-upper">
+          <!-- Preview Monitor -->
+          <div class="monitor-pane">
+            <div class="pane-header">
+              <div class="pane-header-left">
+                <span class="pane-kicker">PROGRAM MONITOR</span>
+                <div class="segmented-sm" id="monitor-source-toggle">
+                  <button class="seg-btn active" data-source="clip">Selected Clip</button>
+                  <button class="seg-btn" data-source="master" id="btn-source-master">Master Cut</button>
+                </div>
+                <span id="monitor-shot-pill" class="shot-pill">s01</span>
+              </div>
+              <div class="pane-header-right">
+                <span id="monitor-spec" class="mono muted spec-tag">1344×768 · 24fps</span>
+                <button id="btn-toggle-guides" class="btn-icon-text active" title="Toggle Safe Area & Aspect Guides">
+                  <span>Guides</span>
+                </button>
+                <button id="btn-toggle-hud" class="btn-icon-text active" title="Toggle Shot Info Overlay">
+                  <span>Overlay</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="monitor-stage" id="monitor-stage">
+              <div class="video-frame-wrap">
+                <video id="nle-video" playsinline preload="auto"></video>
+                <img id="nle-fallback-poster" class="fallback-poster hidden" alt="Shot keyframe" />
+
+                <!-- Safe Area & Cinema Reticle SVG Overlay -->
+                <svg id="safe-guides-overlay" class="safe-guides" viewBox="0 0 1600 900" preserveAspectRatio="none" aria-hidden="true">
+                  <!-- Action Safe 90% -->
+                  <rect x="80" y="45" width="1440" height="810" fill="none" stroke="rgba(255,255,255,0.16)" stroke-width="1" stroke-dasharray="6 6"/>
+                  <!-- Title Safe 80% -->
+                  <rect x="160" y="90" width="1280" height="720" fill="none" stroke="rgba(56,189,248,0.22)" stroke-width="1"/>
+                  <!-- Center Crosshair -->
+                  <line x1="785" y1="450" x2="815" y2="450" stroke="rgba(255,255,255,0.28)" stroke-width="1"/>
+                  <line x1="800" y1="435" x2="800" y2="465" stroke="rgba(255,255,255,0.28)" stroke-width="1"/>
+                </svg>
+
+                <!-- Subtle Monitor Info Overlay -->
+                <div id="monitor-hud-overlay" class="monitor-hud-overlay">
+                  <div class="hud-top-row">
+                    <span id="hud-shot-badge" class="hud-chip">S01 · ACT 1</span>
+                    <span id="hud-cat-badge" class="hud-chip">CINEMATIC</span>
+                  </div>
+                  <div class="hud-bottom-row">
+                    <span id="hud-subtitle-live" class="hud-subtitle hidden"></span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Transport Deck -->
+            <div class="transport-bar">
+              <div class="transport-controls">
+                <button id="btn-prev-shot" class="t-btn" title="Previous Shot ([)">
+                  <svg viewBox="0 0 16 16" fill="currentColor"><rect x="2.5" y="3.5" width="1.8" height="9"/><path d="M13 3.5L5.5 8L13 12.5V3.5Z"/></svg>
+                </button>
+                <button id="btn-step-back" class="t-btn" title="Step Back 1 Frame (Left Arrow)">
+                  <svg viewBox="0 0 16 16" fill="currentColor"><path d="M11 3.5L5 8L11 12.5V3.5Z"/><rect x="3.2" y="4" width="1.4" height="8"/></svg>
+                </button>
+                <button id="btn-play-pause" class="t-btn t-btn-play" title="Play / Pause (Space / K)">
+                  <svg id="icon-play" viewBox="0 0 16 16" fill="currentColor"><path d="M4.2 2.8L13.2 8L4.2 13.2V2.8Z"/></svg>
+                  <svg id="icon-pause" class="hidden" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3" width="3.2" height="10" rx="0.6"/><rect x="9.3" y="3" width="3.2" height="10" rx="0.6"/></svg>
+                </button>
+                <button id="btn-step-fwd" class="t-btn" title="Step Forward 1 Frame (Right Arrow)">
+                  <svg viewBox="0 0 16 16" fill="currentColor"><path d="M5 3.5L11 8L5 12.5V3.5Z"/><rect x="11.4" y="4" width="1.4" height="8"/></svg>
+                </button>
+                <button id="btn-next-shot" class="t-btn" title="Next Shot (])">
+                  <svg viewBox="0 0 16 16" fill="currentColor"><path d="M3 3.5L10.5 8L3 12.5V3.5Z"/><rect x="11.7" y="3.5" width="1.8" height="9"/></svg>
+                </button>
+                <span class="jkl-pill mono" id="jkl-status" title="J = Reverse/Slower, K = Pause, L = Forward/Faster">J·K·L <strong id="playback-rate">1.0×</strong></span>
+              </div>
+
+              <div class="transport-timecode">
+                <span id="tc-current" class="tc-main mono">00:00:00:00</span>
+                <span class="tc-sep mono">/</span>
+                <span id="tc-total" class="tc-sub mono">00:05:00:00</span>
+              </div>
+
+              <div class="transport-right">
+                <input id="clip-scrubber" type="range" min="0" max="1000" value="0" class="mini-scrubber" aria-label="Clip scrub position" />
+                <button id="btn-mute" class="t-btn" title="Mute / Unmute (M)">
+                  <svg id="icon-vol-on" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z"/><path d="M11 5.6C12 6.6 12 9.4 11 10.4"/><path d="M12.8 4C14.4 5.8 14.4 10.2 12.8 12"/></svg>
+                  <svg id="icon-vol-off" class="hidden" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2.5 6.2H5.2L8.8 3.2V12.8L5.2 9.8H2.5V6.2Z"/><path d="M11 5.8L14 10.2M14 5.8L11 10.2"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right-hand Shot Inspector -->
+          <aside class="inspector-pane" id="nle-inspector">
+            <div class="pane-header">
+              <div class="pane-header-left">
+                <span class="pane-kicker">SHOT INSPECTOR</span>
+                <span id="insp-shot-id" class="mono badge-id">s01</span>
+                <span id="insp-status-badge" class="status-pill rendered">STAGED</span>
+              </div>
+              <div class="pane-header-right">
+                <button id="btn-move-shot-left" class="icon-btn" title="Move shot earlier">←</button>
+                <button id="btn-move-shot-right" class="icon-btn" title="Move shot later">→</button>
+                <button id="btn-reroll-shot" class="btn btn-xs btn-amber" title="Dry-run / re-roll selected shot">Re-roll</button>
+              </div>
+            </div>
+
+            <div class="inspector-scroll">
+              <div class="field-group">
+                <label for="insp-title">Shot Title</label>
+                <input id="insp-title" type="text" class="input" placeholder="Shot title..." />
+              </div>
+
+              <div class="field-grid-3">
+                <div class="field-group">
+                  <label for="insp-category">Kind</label>
+                  <select id="insp-category" class="select">
+                    <option value="gameplay">Gameplay</option>
+                    <option value="cinematic">Cinematic</option>
+                    <option value="title_card">Title Card</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="insp-mode">Mode</label>
+                  <select id="insp-mode" class="select">
+                    <option value="i2va">i2va</option>
+                    <option value="fl2va">fl2va</option>
+                    <option value="full-reference">full-reference</option>
+                    <option value="t2va">t2va</option>
+                    <option value="l2va">l2va</option>
+                    <option value="local">local</option>
+                  </select>
+                </div>
+                <div class="field-group">
+                  <label for="insp-duration">Duration (s)</label>
+                  <input id="insp-duration" type="number" min="2" max="15" step="1" class="input mono" />
+                </div>
+              </div>
+
+              <div class="field-grid-2">
+                <div class="field-group">
+                  <label for="insp-act">Act</label>
+                  <input id="insp-act" type="number" min="1" max="12" step="1" class="input mono" />
+                </div>
+                <div class="field-group">
+                  <label for="insp-camera-notes">Camera & Optics</label>
+                  <input id="insp-camera-notes" type="text" class="input" placeholder="e.g. 50mm Dolly Push-In · f/2.0" />
+                </div>
+              </div>
+
+              <div class="field-group">
+                <div class="label-row">
+                  <label>Reference Plates</label>
+                  <span id="insp-ref-count" class="muted mono">0 plates</span>
+                </div>
+                <div id="insp-refs-strip" class="ref-thumbs-strip"></div>
+              </div>
+
+              <div class="field-group prompt-group">
+                <div class="label-row">
+                  <label for="insp-prompt">Multimodal Prompt Script</label>
+                  <span id="insp-prompt-meta" class="muted mono">0 words</span>
+                </div>
+                <textarea id="insp-prompt" class="textarea mono" rows="7" spellcheck="false"></textarea>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Bottom Half: Multi-Track NLE Timeline -->
+        <div class="nle-lower">
+          <div class="timeline-toolbar">
+            <div class="tl-tools-left">
+              <span class="pane-kicker">TIMELINE</span>
+              <span id="tl-playhead-tc" class="mono tc-chip">00:00:00:00</span>
+              <div id="tl-act-filters" class="act-pills"></div>
+            </div>
+            <div class="tl-tools-right">
+              <button id="btn-tl-cmdj" class="btn btn-xs btn-subtle" title="Insert new shot at playhead (Ctrl+J)">+ Insert at Playhead <kbd>⌘J</kbd></button>
+              <div class="zoom-control">
+                <span class="muted">Zoom</span>
+                <input id="tl-zoom" type="range" min="4" max="34" value="11" step="1" aria-label="Timeline zoom" />
+                <button id="btn-tl-fit" class="btn btn-xs btn-ghost">Fit</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="timeline-body">
+            <!-- Fixed Left Track Headers -->
+            <div class="track-headers">
+              <div class="th-cell th-ruler">TC</div>
+              <div class="th-cell th-acts">ACTS</div>
+              <div class="th-cell th-v1">
+                <span class="track-tag tag-v1">V1</span>
+                <div class="track-label">
+                  <strong>Video</strong>
+                  <span id="th-v1-count">26 clips</span>
+                </div>
+              </div>
+              <div class="th-cell th-a1">
+                <span class="track-tag tag-a1">A1</span>
+                <div class="track-label">
+                  <strong>Audio</strong>
+                  <span>48kHz Stereo</span>
+                </div>
+              </div>
+              <div class="th-cell th-s1">
+                <span class="track-tag tag-s1">S1</span>
+                <div class="track-label">
+                  <strong>Subtitles</strong>
+                  <span>Dialogue / Titles</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Synchronized Scrollable Tracks Canvas -->
+            <div class="tracks-scroll" id="tracks-scroll">
+              <div class="tracks-canvas" id="tracks-canvas">
+                <div class="ruler-lane" id="ruler-lane"></div>
+                <div class="acts-lane" id="acts-lane"></div>
+                <div class="v1-lane" id="v1-lane"></div>
+                <div class="a1-lane" id="a1-lane"></div>
+                <div class="s1-lane" id="s1-lane"></div>
+                <!-- Draggable Playhead -->
+                <div class="playhead" id="playhead" style="left: 0px;">
+                  <div class="playhead-cap" id="playhead-cap" title="Drag to scrub timeline"></div>
+                  <div class="playhead-line"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: STORYBOARD STUDIO ==================== -->
+      <section id="view-storyboard" class="workspace-view">
+        <div class="sb-main">
+          <div class="sb-toolbar">
+            <div class="sb-toolbar-left">
+              <span class="pane-kicker">BEAT SHEET</span>
+              <div id="sb-act-filters" class="act-pills"></div>
+              <div class="segmented-sm" id="sb-cat-filters">
+                <button class="seg-btn active" data-cat="all">All</button>
+                <button class="seg-btn" data-cat="gameplay">Gameplay</button>
+                <button class="seg-btn" data-cat="cinematic">Cinematic</button>
+                <button class="seg-btn" data-cat="title_card">Titles</button>
+              </div>
+            </div>
+            <div class="sb-toolbar-right">
+              <input id="sb-search" type="search" class="input input-sm" placeholder="Filter shots, dialogue, prompts..." />
+              <span id="sb-count" class="mono muted">26 shots</span>
+            </div>
+          </div>
+
+          <div id="sb-grid" class="sb-grid"></div>
+        </div>
+
+        <!-- Storyboard Right Inspector: Emotion Wheel & Virtual Optics -->
+        <aside class="sb-inspector">
+          <div class="pane-header">
+            <div class="pane-header-left">
+              <span class="pane-kicker">DIRECTOR OPTICS</span>
+              <span id="sb-insp-id" class="mono badge-id">s01</span>
+            </div>
+            <button id="btn-sb-open-nle" class="btn btn-xs btn-subtle">Open in NLE →</button>
+          </div>
+
+          <div class="inspector-scroll">
+            <div class="sb-preview-card">
+              <img id="sb-insp-img" src="" alt="Selected shot preview" />
+              <div class="sb-preview-caption">
+                <strong id="sb-insp-title">Shot Title</strong>
+                <span id="sb-insp-sub" class="mono muted">Act 1 · 10s · full-reference</span>
+              </div>
+            </div>
+
+            <!-- Interactive SVG 8-Emotion Radial Wheel -->
+            <div class="studio-card">
+              <div class="card-head">
+                <span class="card-title">EMOTION WHEEL</span>
+                <span id="emotion-readout" class="mono emotion-pill">Tension · Mid</span>
+              </div>
+              <div class="emotion-wheel-wrap">
+                <svg id="emotion-wheel-svg" viewBox="0 0 280 280" class="emotion-wheel" role="img" aria-label="Interactive 8-emotion radial wheel"></svg>
+              </div>
+            </div>
+
+            <!-- Virtual Optics Selector -->
+            <div class="studio-card">
+              <div class="card-head">
+                <span class="card-title">VIRTUAL OPTICS</span>
+                <span id="optics-summary" class="mono muted">50mm · f/2.0</span>
+              </div>
+
+              <div class="optics-block">
+                <label>Focal Length</label>
+                <div class="pill-grid-4" id="lens-picker">
+                  <button class="opt-pill" data-lens="24mm">24mm</button>
+                  <button class="opt-pill" data-lens="35mm">35mm</button>
+                  <button class="opt-pill" data-lens="50mm">50mm</button>
+                  <button class="opt-pill" data-lens="85mm">85mm</button>
+                </div>
+              </div>
+
+              <div class="optics-block">
+                <label>Aperture (Depth of Field)</label>
+                <div class="pill-grid-7" id="aperture-picker">
+                  <button class="opt-pill" data-ap="f/1.4">f/1.4</button>
+                  <button class="opt-pill" data-ap="f/2.0">f/2.0</button>
+                  <button class="opt-pill" data-ap="f/2.8">f/2.8</button>
+                  <button class="opt-pill" data-ap="f/4.0">f/4.0</button>
+                  <button class="opt-pill" data-ap="f/5.6">f/5.6</button>
+                  <button class="opt-pill" data-ap="f/8.0">f/8.0</button>
+                  <button class="opt-pill" data-ap="f/11">f/11</button>
+                </div>
+              </div>
+
+              <div class="optics-block">
+                <label>Camera Movement</label>
+                <div class="pill-grid-2" id="move-picker">
+                  <button class="opt-pill" data-move="Static Lock">Static Lock</button>
+                  <button class="opt-pill" data-move="Dolly Push-In">Dolly Push-In</button>
+                  <button class="opt-pill" data-move="Isometric Track">Isometric Track</button>
+                  <button class="opt-pill" data-move="Handheld">Handheld</button>
+                  <button class="opt-pill" data-move="Pedestal / Crane">Pedestal / Crane</button>
+                  <button class="opt-pill" data-move="Whip / Orbit">Whip / Orbit</button>
+                </div>
+              </div>
+
+              <div class="optics-block">
+                <label>Pacing Tempo</label>
+                <div class="pill-grid-4" id="tempo-picker">
+                  <button class="opt-pill" data-tempo="Contemplative">Calm</button>
+                  <button class="opt-pill" data-tempo="Measured">Measured</button>
+                  <button class="opt-pill" data-tempo="Driving">Driving</button>
+                  <button class="opt-pill" data-tempo="Kinetic">Kinetic</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Reference Plates Strip -->
+            <div class="studio-card">
+              <div class="card-head">
+                <span class="card-title">REFERENCE PLATES</span>
+                <span class="muted">Click to bind</span>
+              </div>
+              <div id="sb-ref-plates" class="sb-ref-plates"></div>
+            </div>
+          </div>
+        </aside>
+      </section>
+
+      <!-- ==================== TAB 3: EDITING ROOM (V2V) ==================== -->
+      <section id="view-editing-room" class="workspace-view">
+        <!-- Top Shot Strip -->
+        <div class="er-strip-bar">
+          <div class="er-strip-meta">
+            <span class="pane-kicker">SHOT STRIP</span>
+            <span id="er-session-mode" class="mono muted">Manifest-Linked Session</span>
+          </div>
+          <div id="er-shot-strip" class="er-shot-strip"></div>
+        </div>
+
+        <div class="er-workspace">
+          <!-- Center Before / After Split Preview Monitor -->
+          <div class="er-monitor-pane">
+            <div class="pane-header">
+              <div class="pane-header-left">
+                <span class="pane-kicker">BEFORE / AFTER COMPARE</span>
+                <span id="er-shot-badge" class="mono badge-id">s01</span>
+                <span id="er-shot-title" class="muted">Shot title</span>
+              </div>
+              <div class="pane-header-right">
+                <div class="segmented-sm" id="er-view-mode">
+                  <button class="seg-btn active" data-mode="split">Split Wipe</button>
+                  <button class="seg-btn" data-mode="before">Source</button>
+                  <button class="seg-btn" data-mode="after">Stack Preview</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="er-stage-wrap">
+              <div class="er-compare-stage" id="er-compare-stage">
+                <!-- Base Source Video (Before) -->
+                <video id="er-video-before" class="er-video" playsinline preload="auto" muted></video>
+                <img id="er-fallback-before" class="er-fallback hidden" alt="Source frame" />
+
+                <!-- Right Side: After / V2V Stack Preview -->
+                <div class="er-after-layer" id="er-after-layer" style="clip-path: inset(0 0 0 50%);">
+                  <video id="er-video-after" class="er-video" playsinline preload="auto" muted></video>
+                  <img id="er-fallback-after" class="er-fallback hidden" alt="V2V processed frame" />
+                  <div class="er-after-grade" id="er-after-grade"></div>
+                  <div class="er-stack-hud" id="er-stack-hud"></div>
+                </div>
+
+                <!-- Corner Labels -->
+                <div class="er-label er-label-before">BEFORE · ORIGINAL PLATE</div>
+                <div class="er-label er-label-after" id="er-label-after">AFTER · 3 ACTIVE LAYERS</div>
+
+                <!-- Interactive Wipe Handle -->
+                <div class="er-wipe-divider" id="er-wipe-divider" style="left: 50%;">
+                  <div class="er-wipe-knob" title="Drag to compare Before / After">◀ ▶</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Editing Room Action Deck + Console -->
+            <div class="er-deck">
+              <div class="er-transport">
+                <button id="er-btn-play" class="t-btn t-btn-play" title="Play / Pause Shot">
+                  <svg id="er-icon-play" viewBox="0 0 16 16" fill="currentColor"><path d="M4.2 2.8L13.2 8L4.2 13.2V2.8Z"/></svg>
+                  <svg id="er-icon-pause" class="hidden" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="3" width="3.2" height="10" rx="0.6"/><rect x="9.3" y="3" width="3.2" height="10" rx="0.6"/></svg>
+                </button>
+                <span id="er-timecode" class="mono tc-chip">00:00:00:00</span>
+                <input id="er-scrubber" type="range" min="0" max="1000" value="0" class="mini-scrubber" aria-label="Editing Room scrubber" />
+              </div>
+              <div class="er-actions">
+                <button id="er-btn-dryrun" class="btn btn-accent">Render Dry-Run</button>
+                <button id="er-btn-reassemble" class="btn btn-subtle">Reassemble Master</button>
+              </div>
+            </div>
+
+            <div class="er-console" id="er-console">
+              <div class="er-console-head">
+                <span class="mono">EDITING ROOM ENGINE · scripts/editing_room.py</span>
+                <span id="er-console-status" class="mono muted">Ready</span>
+              </div>
+              <pre id="er-console-out" class="mono">Select a shot and stack non-destructive V2V layers. Click "Render Dry-Run" to validate payloads & ComfyUI graphs offline.</pre>
+            </div>
+          </div>
+
+          <!-- Right Panel: Stacked V2V Layer Stack -->
+          <aside class="er-layers-pane">
+            <div class="pane-header">
+              <div class="pane-header-left">
+                <span class="pane-kicker">V2V LAYER STACK</span>
+                <span id="er-layer-count" class="mono badge-id">0 layers</span>
+              </div>
+              <span class="muted mono">Non-Destructive</span>
+            </div>
+
+            <!-- 8-Op Quick Add Palette -->
+            <div class="v2v-op-palette">
+              <div class="palette-label">ADD V2V RESHOOT LAYER</div>
+              <div class="op-grid" id="er-op-grid">
+                <button class="op-chip op-api" data-op="swap_person"><span>swap_person</span><small>API</small></button>
+                <button class="op-chip op-api" data-op="change_angle"><span>change_angle</span><small>API</small></button>
+                <button class="op-chip op-api" data-op="change_location"><span>change_location</span><small>API</small></button>
+                <button class="op-chip op-api" data-op="move_camera"><span>move_camera</span><small>API</small></button>
+                <button class="op-chip op-comfy" data-op="relight"><span>relight</span><small>COMFY</small></button>
+                <button class="op-chip op-comfy" data-op="inpaint"><span>inpaint</span><small>COMFY</small></button>
+                <button class="op-chip op-comfy" data-op="upscale"><span>upscale</span><small>COMFY</small></button>
+                <button class="op-chip op-api" data-op="reframe"><span>reframe</span><small>API</small></button>
+              </div>
+            </div>
+
+            <!-- Layer Cards List -->
+            <div id="er-layer-list" class="er-layer-list"></div>
+
+            <div class="er-order-hint">
+              <span>Canonical Order:</span>
+              <span class="mono">Camera/Geometry → Subject/World → Relight → Inpaint → Upscale</span>
+            </div>
+          </aside>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ==================== CTRL+J INLINE PLAYHEAD COMPOSER MODAL ==================== -->
+  <div id="modal-cmdj" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cmdj-title">
+    <div class="modal-palette">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <span class="cmdj-badge mono">⌘J / Ctrl+J</span>
+          <h2 id="cmdj-title">Compose Shot at Playhead</h2>
+        </div>
+        <div class="modal-context mono" id="cmdj-context">Insert after s01 · 00:00:10:00 · Act 1</div>
+        <button id="btn-close-cmdj" class="icon-btn" aria-label="Close modal">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="cmdj-row-top">
+          <div class="field-group flex-2">
+            <label for="cmdj-shot-title">Shot Title</label>
+            <input id="cmdj-shot-title" type="text" class="input" placeholder="e.g. Rain-Slicked Alley Recon Beat" />
+          </div>
+          <div class="field-group flex-1">
+            <label for="cmdj-shot-id">Shot ID</label>
+            <input id="cmdj-shot-id" type="text" class="input mono" placeholder="s27" />
+          </div>
+          <div class="field-group flex-1">
+            <label for="cmdj-mode">API Mode</label>
+            <select id="cmdj-mode" class="select">
+              <option value="i2va">i2va (First Frame)</option>
+              <option value="full-reference">full-reference</option>
+              <option value="fl2va">fl2va (First+Last)</option>
+              <option value="t2va">t2va (Text Only)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="cmdj-controls-row">
+          <div class="field-group">
+            <label>Shot Kind</label>
+            <div class="segmented-kind" id="cmdj-kind-toggle">
+              <button class="kind-btn" data-kind="gameplay">Gameplay</button>
+              <button class="kind-btn active" data-kind="cinematic">Cinematic</button>
+              <button class="kind-btn" data-kind="title_card">Title Card</button>
+            </div>
+          </div>
+
+          <div class="field-group flex-1">
+            <div class="label-row">
+              <label for="cmdj-duration">Clip Duration</label>
+              <span id="cmdj-dur-readout" class="mono cyan">8s · Max 3 internal cuts</span>
+            </div>
+            <input id="cmdj-duration" type="range" min="4" max="15" value="8" class="range-slider" />
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label>Camera Preset</label>
+          <div class="preset-chips" id="cmdj-camera-presets">
+            <button class="preset-chip active" data-preset="35mm Push-In">35mm Push-In</button>
+            <button class="preset-chip" data-preset="50mm OTS">50mm OTS</button>
+            <button class="preset-chip" data-preset="Isometric Lock 40°">Isometric Lock 40°</button>
+            <button class="preset-chip" data-preset="Handheld Tracking">Handheld Tracking</button>
+            <button class="preset-chip" data-preset="Crane Pedestal">Crane Pedestal</button>
+            <button class="preset-chip" data-preset="Static Wide">Static Wide</button>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <label for="cmdj-prompt">Scene Direction & Action Prompt</label>
+          <textarea id="cmdj-prompt" class="textarea" rows="3" placeholder="Describe camera framing, character blocking, lighting mood, and soundscape..."></textarea>
+        </div>
+
+        <div class="field-group">
+          <div class="label-row">
+            <label>Reference Plates (Multi-Select)</label>
+            <span id="cmdj-ref-summary" class="muted mono">First selected = first_frame</span>
+          </div>
+          <div id="cmdj-ref-grid" class="cmdj-ref-grid"></div>
+        </div>
+
+        <div id="cmdj-output-box" class="cmdj-output-box hidden">
+          <div class="cmdj-output-head mono">
+            <span id="cmdj-output-cmd">render_pipeline.py --dry-run</span>
+            <span id="cmdj-output-badge" class="status-pill rendered">OK</span>
+          </div>
+          <pre id="cmdj-output-pre" class="mono"></pre>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="exec-mode-toggle" id="cmdj-exec-toggle">
+          <button class="seg-btn active" data-dry="true">Dry-Run (Safe)</button>
+          <button class="seg-btn" data-dry="false">Live Render (/v1/videos)</button>
+        </div>
+        <div class="modal-footer-actions">
+          <button id="btn-cmdj-cancel" class="btn btn-ghost">Cancel <kbd>Esc</kbd></button>
+          <button id="btn-cmdj-submit" class="btn btn-accent">Generate &amp; Insert <kbd>Ctrl+↵</kbd></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/studio.js"></script>
+</body>
+</html>
