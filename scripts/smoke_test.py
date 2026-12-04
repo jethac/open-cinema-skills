@@ -206,8 +206,45 @@ def main() -> int:
         vstream9 = next(s for s in meta9["streams"] if s["codec_type"] == "video")
         assert (vstream9["width"], vstream9["height"]) == (1080, 1920), f"Expected 1080x1920, got {vstream9}"
 
+        # 8. TTS dry-run + LoRA dataset prep dry-run + ComfyUI workflow dry-runs
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "generate_tts.py"),
+                "--text", "Welcome to Cedar Valley.",
+                "--output", str(work / "vo.mp3"),
+                "--dry-run",
+            ],
+            check=True,
+        )
+        lora_src = work / "lora_photos"
+        lora_src.mkdir(parents=True, exist_ok=True)
+        shutil.copy(anchor, lora_src / "img01.png")
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR.parent / "skills" / "lora-identity" / "scripts" / "prepare_lora_dataset.py"),
+                "--input-dir", str(lora_src),
+                "--output-dir", str(work / "lora_out"),
+                "--trigger", "testchar",
+                "--profile", "dgx-spark-128gb",
+                "--dry-run",
+            ],
+            check=True,
+        )
+        wf_dir = SCRIPTS_DIR.parent / "skills" / "comfy-postprod" / "workflows"
+        for wf in sorted(wf_dir.glob("*.json")):
+            subprocess.run(
+                [
+                    sys.executable, str(SCRIPTS_DIR / "comfy_runner.py"),
+                    "--workflow", str(wf),
+                    "--input", str(clips_dir / "s01.mp4"),
+                    "--output", str(work / f"{wf.stem}_out.mp4"),
+                    "--dry-run",
+                ],
+                check=True,
+            )
+
         print(
-            f"\nSMOKE TEST PASS (ALL 6 SCRIPTS): "
+            f"\nSMOKE TEST PASS (ALL v0.3 SCRIPTS): "
             f"16:9={vstream16['width']}x{vstream16['height']} ({dur16:.2f}s), "
             f"9:16={vstream9['width']}x{vstream9['height']}, "
             f"contact_sheet={sheet.stat().st_size} bytes"

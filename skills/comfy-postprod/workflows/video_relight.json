@@ -1,0 +1,153 @@
+{
+  "1": {
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Load Input Video"
+    },
+    "inputs": {
+      "video": "input.mp4",
+      "force_rate": 0,
+      "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "AnimateDiff"
+    }
+  },
+  "2": {
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Relight Base Model"
+    },
+    "inputs": {
+      "ckpt_name": "epicrealism_naturalSinRC1VAE.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "LoadAndApplyICLightUnet",
+    "_meta": {
+      "title": "Load IC-Light UNet"
+    },
+    "inputs": {
+      "model": ["2", 0],
+      "model_path": "iclight_sd15_fc.safetensors"
+    }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive Relight Prompt"
+    },
+    "inputs": {
+      "clip": ["2", 1],
+      "text": "warm golden hour rim lighting from camera left, natural skin tones, soft cinematic contrast"
+    }
+  },
+  "5": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative Relight Prompt"
+    },
+    "inputs": {
+      "clip": ["2", 1],
+      "text": "harsh flat flash, plastic skin, temporal flicker, overexposed highlights"
+    }
+  },
+  "6": {
+    "class_type": "LightSource",
+    "_meta": {
+      "title": "Directional Light Map"
+    },
+    "inputs": {
+      "light_position": "Left Light",
+      "multiplier": 1.0,
+      "start_color": "255, 220, 175",
+      "end_color": "20, 28, 48",
+      "width": 1280,
+      "height": 720
+    }
+  },
+  "7": {
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Encode Source Frames"
+    },
+    "inputs": {
+      "pixels": ["1", 0],
+      "vae": ["2", 2]
+    }
+  },
+  "8": {
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Encode Light Map"
+    },
+    "inputs": {
+      "pixels": ["6", 0],
+      "vae": ["2", 2]
+    }
+  },
+  "9": {
+    "class_type": "ICLightConditioning",
+    "_meta": {
+      "title": "IC-Light Conditioning"
+    },
+    "inputs": {
+      "positive": ["4", 0],
+      "negative": ["5", 0],
+      "vae": ["2", 2],
+      "foreground": ["7", 0],
+      "opt_background": ["8", 0],
+      "multiplier": 0.18215
+    }
+  },
+  "10": {
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "Relight Sampler"
+    },
+    "inputs": {
+      "model": ["3", 0],
+      "positive": ["9", 0],
+      "negative": ["9", 1],
+      "latent_image": ["9", 2],
+      "seed": 42,
+      "steps": 20,
+      "cfg": 2.5,
+      "sampler_name": "dpmpp_2m",
+      "scheduler": "karras",
+      "denoise": 0.55
+    }
+  },
+  "11": {
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "Decode Relit Frames"
+    },
+    "inputs": {
+      "samples": ["10", 0],
+      "vae": ["2", 2]
+    }
+  },
+  "12": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Relit Video"
+    },
+    "inputs": {
+      "images": ["11", 0],
+      "audio": ["1", 2],
+      "frame_rate": 24.0,
+      "loop_count": 0,
+      "filename_prefix": "relit_video",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 18,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

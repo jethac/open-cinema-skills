@@ -1,0 +1,80 @@
+{
+  "1": {
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Load Input Video"
+    },
+    "inputs": {
+      "video": "input.mp4",
+      "force_rate": 0,
+      "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "AnimateDiff"
+    }
+  },
+  "2": {
+    "class_type": "SeedVR2LoadDiTModel",
+    "_meta": {
+      "title": "Load SeedVR2 DiT"
+    },
+    "inputs": {
+      "model_name": "seedvr2_ema_7b_fp16.safetensors",
+      "offload_device": "cpu"
+    }
+  },
+  "3": {
+    "class_type": "SeedVR2LoadVAEModel",
+    "_meta": {
+      "title": "Load SeedVR2 VAE"
+    },
+    "inputs": {
+      "model_name": "ema_vae_fp16.safetensors",
+      "offload_device": "cpu"
+    }
+  },
+  "4": {
+    "class_type": "SeedVR2VideoUpscaler",
+    "_meta": {
+      "title": "SeedVR2 Video Upscaler"
+    },
+    "inputs": {
+      "image": ["1", 0],
+      "dit": ["2", 0],
+      "vae": ["3", 0],
+      "seed": 42,
+      "resolution": 2160,
+      "batch_size": 5,
+      "temporal_overlap": 2,
+      "color_correction": "lab",
+      "input_noise_scale": 0.0,
+      "latent_noise_scale": 0.0,
+      "prepend_frames": 0,
+      "max_resolution": 0,
+      "offload_device": "cpu",
+      "enable_debug": false
+    }
+  },
+  "5": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Upscaled Video"
+    },
+    "inputs": {
+      "images": ["4", 0],
+      "audio": ["1", 2],
+      "frame_rate": 24.0,
+      "loop_count": 0,
+      "filename_prefix": "seedvr2_4k",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 17,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

@@ -1,8 +1,8 @@
 # Open Cinema Skills
 
-Vendor-neutral, MIT-licensed **Agent Skills** for directing, still-anchoring, prompting, rendering, QC-ing, subtitling, and mastering multi-minute films and simulated-gameplay game trailers using **MiniMax H3** (or any OpenAI-compatible `/v1/videos` & `/v1/images` endpoint) plus local `ffmpeg`.
+Vendor-neutral, MIT-licensed **Agent Skills** for directing, still-anchoring, identity-LoRA training, prompting, rendering, QC-ing, ComfyUI post-processing, subtitling, and mastering multi-minute films, narrated explainers, and simulated-gameplay game trailers — using **MiniMax H3** (or any OpenAI-compatible `/v1/videos`, `/v1/images`, `/v1/audio/speech` API), **local GPUs / unified-memory workstations** (16 GB VRAM, 128 GB DGX Spark, 128 GB Strix Halo), and **local `ffmpeg`**.
 
-Built as a clean, open alternative to locked-in commercial AI video platforms — zero vendor lock-in, zero platform branding, stdlib-only Python tooling, and strict cinematography + prompt invariants.
+> Looking for brandkits, commercial product photography, e-commerce marketplace cards, seamless PBR/GLB 3D asset tooling, and Cloudflare Workers full-stack web skills? See the companion repo **[`jethac/open-studio-skills`](https://github.com/jethac/open-studio-skills)**.
 
 ---
 
@@ -21,19 +21,22 @@ git clone https://github.com/jethac/open-cinema-skills.git
 
 ---
 
-## Skills Included (10)
+## Skills Included (13)
 
 | Stage | Skill | Path | Purpose |
 |---|---|---|---|
-| **Pre-Prod** | **Film Director** | [`skills/film-director/SKILL.md`](skills/film-director/SKILL.md) | Story bible, multi-act pacing, Walter Murch editing rules, trailer beat sheets, and hard ratio enforcement (e.g., `>= 66.7%` simulated gameplay). |
-| **Pre-Prod** | **Keyframe Stills** | [`skills/keyframe-stills/SKILL.md`](skills/keyframe-stills/SKILL.md) | Idea -> in-scene hero plate generation before `I2VA`/`FL2VA` (with baseline JPEG header normalization and in-scene continuity craft). |
-| **Pre-Prod** | **Character Continuity** | [`skills/character-continuity/SKILL.md`](skills/character-continuity/SKILL.md) | LoRA-free character, prop, and environment reference-sheet registry + last-frame chaining. |
-| **Directing** | **Cinematography** | [`skills/cinematography/SKILL.md`](skills/cinematography/SKILL.md) | Camera optics, lenses, lighting, 30+ DoP moves, VFX & `FL2VA` morph transitions, and dual grammar (unbroken isometric gameplay-cam vs. 35mm cutscenes). |
-| **Directing** | **Acting & Performance** | [`skills/acting-and-performance/SKILL.md`](skills/acting-and-performance/SKILL.md) | FACS-inspired micro-expressions, gaze shifts, subtext, physical business, and video/audio performance transfer. |
-| **Prompting** | **MiniMax H3 Prompter** | [`skills/minimax-h3-prompter/SKILL.md`](skills/minimax-h3-prompter/SKILL.md) | Exact MiniMax H3 schema compiler (`T2VA`, `I2VA`, `FL2VA`, `L2VA`, 6-section `Full-Reference`), shot budgets `M(D)/P(D)`, dialogue ceilings, and audio/music layers. |
-| **QA** | **Shot QC** | [`skills/shot-qc/SKILL.md`](skills/shot-qc/SKILL.md) | Automated duration, black-frame, freeze-frame, and silence checks + labeled 3-frame strips + targeted re-roll commands. |
-| **Post-Prod** | **Subtitles & Captions** | [`skills/subtitles-and-captions/SKILL.md`](skills/subtitles-and-captions/SKILL.md) | Auto-extract timed `.srt` files from `<d>[Lang] ...</d>` manifest dialogue, style presets, and `ffmpeg` caption burn-in. |
-| **Post-Prod** | **Trailer Assembly** | [`skills/trailer-assembly/SKILL.md`](skills/trailer-assembly/SKILL.md) | Resumable concurrent batch rendering (images/videos/audio refs), HUD overlays, audio crossfades, 1080p/4K upscaling, LUT/grain, `9:16` vertical cuts, and contact sheets. |
+| **Pre-Prod** | **Film Director** | [`skills/film-director/SKILL.md`](skills/film-director/SKILL.md) | Story bible, multi-act pacing, Walter Murch editing rules, trailer beat sheets, and hard ratio enforcement (`>= 66.7%` simulated gameplay). |
+| **Pre-Prod** | **Keyframe Stills** | [`skills/keyframe-stills/SKILL.md`](skills/keyframe-stills/SKILL.md) | Idea -> in-scene hero plate generation before `I2VA`/`FL2VA` with baseline JPEG header normalization. |
+| **Pre-Prod** | **Character Continuity** | [`skills/character-continuity/SKILL.md`](skills/character-continuity/SKILL.md) | LoRA-free character/environment reference-sheet registry + last-frame chaining. |
+| **Local GPU** | **LoRA Identity** | [`skills/lora-identity/SKILL.md`](skills/lora-identity/SKILL.md) | Open identity LoRA training (`prepare_lora_dataset.py` + `ai-toolkit` configs tuned for `16gb-vram`, `dgx-spark-128gb`, and `strix-halo-128gb`). |
+| **Directing** | **Cinematography** | [`skills/cinematography/SKILL.md`](skills/cinematography/SKILL.md) | Camera optics, lenses, lighting, 30+ DoP moves, VFX & `FL2VA` morph recipes, and unbroken isometric gameplay-cam vs. 35mm cutscenes. |
+| **Directing** | **Acting & Performance** | [`skills/acting-and-performance/SKILL.md`](skills/acting-and-performance/SKILL.md) | FACS micro-expressions, gaze shifts, subtext, physical business, and video/audio performance transfer. |
+| **Prompting** | **MiniMax H3 Prompter** | [`skills/minimax-h3-prompter/SKILL.md`](skills/minimax-h3-prompter/SKILL.md) | Exact MiniMax H3 schema compiler (`T2VA`, `I2VA`, `FL2VA`, `L2VA`, 6-section `Full-Reference`), `M(D)/P(D)` shot budgets, dialogue ceilings, and audio layers. |
+| **Narrated** | **Faceless Video** | [`skills/faceless-video/SKILL.md`](skills/faceless-video/SKILL.md) | End-to-end narrated explainers, stories, documentaries, and presenter composites with 15 local `ffmpeg`/Python timeline & caption scripts + `generate_tts.py`. |
+| **QA** | **Shot QC** | [`skills/shot-qc/SKILL.md`](skills/shot-qc/SKILL.md) | Automated duration, black-frame, freeze-frame, and silence checks + 3-frame strips + targeted re-roll commands. |
+| **Local GPU** | **ComfyUI Post-Prod** | [`skills/comfy-postprod/SKILL.md`](skills/comfy-postprod/SKILL.md) | Stdlib `comfy_runner.py` + verified API JSON templates for SeedVR2 4K video upscaling, video inpaint/object removal, and video relighting. |
+| **Post-Prod** | **Subtitles & Captions** | [`skills/subtitles-and-captions/SKILL.md`](skills/subtitles-and-captions/SKILL.md) | Auto-extract timed `.srt` files from `<d>[Lang] ...</d>` manifest lines, style presets, and `ffmpeg` caption burn-in. |
+| **Post-Prod** | **Trailer Assembly** | [`skills/trailer-assembly/SKILL.md`](skills/trailer-assembly/SKILL.md) | Resumable concurrent batch rendering (image/video/audio refs), HUD overlays, audio crossfades, 1080p/4K upscaling, LUT/grain, `9:16` vertical cuts, and contact sheets. |
 | **Packaging** | **Thumbnail & Key Art** | [`skills/thumbnail-keyart/SKILL.md`](skills/thumbnail-keyart/SKILL.md) | Steam capsules, `16:9` YouTube thumbnails, and `9:16` vertical covers with typography-safe zones and `ffmpeg` text baking. |
 
 ---
@@ -48,68 +51,44 @@ export VIDEO_API_BASE_URL="https://your-provider.example/v1"
 export VIDEO_API_KEY="your-key"
 export VIDEO_MODEL="minimax-h3"
 
-# Optional: for pre-production hero plates
+# Optional: stills, TTS narration, and local ComfyUI post-prod
 export IMAGE_API_BASE_URL="https://your-provider.example/v1"
 export IMAGE_API_KEY="your-key"
-export IMAGE_MODEL="gpt-image-1"
+export TTS_API_BASE_URL="https://your-provider.example/v1"
+export TTS_API_KEY="your-key"
+export COMFYUI_URL="http://127.0.0.1:8188"
 ```
 
-### 2. Generate in-scene hero plates (optional)
+### 2. Pre-production stills & optional LoRA identity prep
 ```bash
 python scripts/generate_stills.py --stills-manifest path/to/stills.json --dry-run
-python scripts/generate_stills.py --stills-manifest path/to/stills.json
+python skills/lora-identity/scripts/prepare_lora_dataset.py --input-dir photos/ --output-dir dataset/ --trigger mychar --profile dgx-spark-128gb --dry-run
 ```
 
-### 3. Validate your production manifest (offline)
+### 3. Validate, render, QC & master
 ```bash
 python scripts/validate_manifest.py path/to/manifest.json
-```
-Checks exact total runtime, gameplay-vs-cinematic share, MiniMax H3 prompt invariants (`small`/`large` amplitude, `slow`/`fast` speed, `M(D)`/`P(D)` shot budgets, `<= 2.5 words/sec` dialogue ceilings), multimodal visual-anchor rules, and verifies every referenced asset exists on disk.
-
-### 4. Pilot & batch-render clips (concurrent + resumable)
-```bash
-# Preview every API payload without spending credits
-python scripts/render_pipeline.py path/to/manifest.json --dry-run
-
-# Render a 2-3 clip pilot first
-python scripts/render_pipeline.py path/to/manifest.json --shots s01,s03,s10
-
-# Render the full manifest (automatically skips completed clips & retries HTTP 429/5xx)
 python scripts/render_pipeline.py path/to/manifest.json --concurrency 2
-```
-
-### 5. Run automated Shot QC before mastering
-```bash
 python scripts/qc_clips.py path/to/manifest.json
-```
-Checks duration drift, black frames, frozen frames, and silent audio, generates 3-frame start/mid/end strips per clip, writes `qc_report.json`, and outputs a ready-to-paste re-roll command for any flagged shots.
-
-### 6. Assemble master MP4 (+ captions, upscale, or 9:16 vertical cut)
-```bash
-# Standard 16:9 master + auto SRT + burned captions + 1080p upscale + contact sheet
 python scripts/assemble_trailer.py path/to/manifest.json \
   --output path/to/final-trailer.mp4 \
-  --crossfade-audio 0.15 \
-  --auto-subtitles --burn-subtitles \
-  --upscale 1080p \
-  --contact-sheet
-
-# 9:16 (1080x1920) vertical social cut
-python scripts/assemble_trailer.py path/to/manifest.json \
-  --output path/to/final-vertical.mp4 \
-  --vertical --auto-subtitles --burn-subtitles
+  --crossfade-audio 0.15 --auto-subtitles --burn-subtitles --upscale 1080p --contact-sheet
 ```
 
-### 7. Run the full offline smoke test
+### 4. Local ComfyUI post-prod & narrated TTS
+```bash
+python scripts/comfy_runner.py --preflight
+python scripts/comfy_runner.py --workflow skills/comfy-postprod/workflows/seedvr2_upscale.json --input clip.mp4 --output clip_4k.mp4 --dry-run
+python scripts/generate_tts.py --text "Welcome to Cedar Valley." --output vo.mp3 --dry-run
+```
+
+### 5. Run the full offline smoke test
 ```bash
 python scripts/smoke_test.py
 ```
-Exercises all 6 scripts (`generate_stills.py`, `validate_manifest.py`, `render_pipeline.py`, `qc_clips.py`, `extract_subtitles.py`, and `assemble_trailer.py` in both 16:9 + 1080p/subtitles and 9:16 vertical modes) completely offline using synthetic `ffmpeg` media.
 
 ---
 
-## Upstream Inspiration & Attribution
+## License & Notices
 
-This repository synthesizes open community filmmaking and prompting craft from:
-- MiniMax H3 official prompt writing guides (`VIDEO_PROMPT_WRITING_GUIDE_base_en.md` / `ref_en.md`)
-- Open agent-skill patterns from `fal-ai-community/skills` (MIT), `Square-Zero-Labs/video-prompting-skill` (Apache-2.0), `smixs/visual-skills` (CC-BY-4.0), `AustinZ21/cinematic-skills` (MIT), and `mojomast/open-higgsfield-skills`.
+MIT License — see [`LICENSE`](LICENSE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

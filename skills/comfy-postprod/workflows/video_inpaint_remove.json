@@ -1,0 +1,78 @@
+{
+  "1": {
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Load Input Video"
+    },
+    "inputs": {
+      "video": "input.mp4",
+      "force_rate": 0,
+      "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "AnimateDiff"
+    }
+  },
+  "2": {
+    "class_type": "DownloadAndLoadSAM2Model",
+    "_meta": {
+      "title": "Load SAM2 Model"
+    },
+    "inputs": {
+      "model": "sam2.1_hiera_base_plus.safetensors",
+      "segmentor": "video",
+      "device": "cuda",
+      "precision": "bf16"
+    }
+  },
+  "3": {
+    "class_type": "Sam2Segmentation",
+    "_meta": {
+      "title": "SAM2 Target Mask"
+    },
+    "inputs": {
+      "sam2_model": ["2", 0],
+      "image": ["1", 0],
+      "coordinates_positive": "[{\"x\": 640, \"y\": 360}]",
+      "coordinates_negative": "[]",
+      "individual_objects": false,
+      "keep_model_loaded": false
+    }
+  },
+  "4": {
+    "class_type": "ProPainterInpaint",
+    "_meta": {
+      "title": "ProPainter Video Inpaint"
+    },
+    "inputs": {
+      "image": ["1", 0],
+      "mask": ["3", 0],
+      "width": 1280,
+      "height": 720,
+      "mask_dilates": 5,
+      "flow_mask_dilates": 8
+    }
+  },
+  "5": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Cleaned Video"
+    },
+    "inputs": {
+      "images": ["4", 0],
+      "audio": ["1", 2],
+      "frame_rate": 24.0,
+      "loop_count": 0,
+      "filename_prefix": "inpaint_clean",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 18,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}
