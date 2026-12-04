@@ -6,6 +6,21 @@ Built as a clean, open alternative to locked-in commercial AI video platforms â€
 
 ---
 
+## Install
+
+```bash
+# Cross-agent (Claude Code, Codex, Cursor, Antigravity, OpenCode)
+npx skills add jethac/open-cinema-skills
+
+# Or via GitHub CLI (v2.90+)
+gh skill install jethac/open-cinema-skills
+
+# Or clone directly
+git clone https://github.com/jethac/open-cinema-skills.git
+```
+
+---
+
 ## Skills Included
 
 | Skill | Path | Purpose |
