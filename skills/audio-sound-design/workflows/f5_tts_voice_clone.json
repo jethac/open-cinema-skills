@@ -1,0 +1,37 @@
+{
+  "1": {
+    "class_type": "LoadAudio",
+    "_meta": {
+      "title": "Load Reference Voice Audio"
+    },
+    "inputs": {
+      "audio": "__REF_AUDIO__"
+    }
+  },
+  "2": {
+    "class_type": "F5TTSAudio",
+    "_meta": {
+      "title": "F5-TTS Zero-Shot Voice Clone"
+    },
+    "inputs": {
+      "sample_audio": ["1", 0],
+      "sample_text": "__REF_TEXT__",
+      "speech": "__TARGET_TEXT__",
+      "seed": 42,
+      "model": "F5TTS_v1_Base",
+      "vocoder": "vocos",
+      "speed": 1.0,
+      "model_type": "F5-TTS"
+    }
+  },
+  "3": {
+    "class_type": "SaveAudio",
+    "_meta": {
+      "title": "Save Cloned Voice Audio"
+    },
+    "inputs": {
+      "audio": ["2", 0],
+      "filename_prefix": "__OUTPUT_PREFIX__"
+    }
+  }
+}

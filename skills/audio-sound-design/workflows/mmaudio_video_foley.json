@@ -1,0 +1,90 @@
+{
+  "1": {
+    "class_type": "VHS_LoadVideo",
+    "_meta": {
+      "title": "Load Input Video"
+    },
+    "inputs": {
+      "video": "__INPUT_VIDEO__",
+      "force_rate": 0,
+      "force_size": "Disabled",
+      "custom_width": 0,
+      "custom_height": 0,
+      "frame_load_cap": 0,
+      "skip_first_frames": 0,
+      "select_every_nth": 1,
+      "format": "AnimateDiff"
+    }
+  },
+  "2": {
+    "class_type": "MMAudioModelLoader",
+    "_meta": {
+      "title": "Load MMAudio Model"
+    },
+    "inputs": {
+      "mmaudio_model": "mmaudio_large_44k_v2_fp16.safetensors",
+      "base_precision": "fp16"
+    }
+  },
+  "3": {
+    "class_type": "MMAudioFeatureUtilsLoader",
+    "_meta": {
+      "title": "Load MMAudio Feature Utils"
+    },
+    "inputs": {
+      "vae_model": "mmaudio_vae_44k_fp16.safetensors",
+      "synchformer_model": "mmaudio_synchformer_fp16.safetensors",
+      "clip_model": "apple_DFN5B-CLIP-ViT-H-14-384_fp16.safetensors",
+      "mode": "44k",
+      "precision": "fp16"
+    }
+  },
+  "4": {
+    "class_type": "MMAudioSampler",
+    "_meta": {
+      "title": "MMAudio Video-to-Foley Sampler"
+    },
+    "inputs": {
+      "mmaudio_model": ["2", 0],
+      "feature_utils": ["3", 0],
+      "images": ["1", 0],
+      "duration": 8.0,
+      "steps": 25,
+      "cfg": 4.5,
+      "seed": 42,
+      "prompt": "__FOLEY_PROMPT__",
+      "negative_prompt": "__NEGATIVE_PROMPT__",
+      "mask_away_clip": false,
+      "force_offload": true
+    }
+  },
+  "5": {
+    "class_type": "SaveAudio",
+    "_meta": {
+      "title": "Save Foley Audio"
+    },
+    "inputs": {
+      "audio": ["4", 0],
+      "filename_prefix": "__OUTPUT_PREFIX__"
+    }
+  },
+  "6": {
+    "class_type": "VHS_VideoCombine",
+    "_meta": {
+      "title": "Save Video With Foley Audio"
+    },
+    "inputs": {
+      "images": ["1", 0],
+      "audio": ["4", 0],
+      "frame_rate": 24.0,
+      "loop_count": 0,
+      "filename_prefix": "__OUTPUT_PREFIX__",
+      "format": "video/h264-mp4",
+      "pix_fmt": "yuv420p",
+      "crf": 17,
+      "save_metadata": true,
+      "pingpong": false,
+      "save_output": true
+    }
+  }
+}

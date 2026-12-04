@@ -62,15 +62,62 @@
           </div>
         </div>
 
+        <button id="topbar-compute-pill" class="compute-pill local" title="Local GPU ComfyUI compute ($0.00) vs Cloud API estimate — click to open Composer">
+          <span class="compute-dot"></span>
+          <span id="topbar-compute-label" class="mono">LOCAL $0.00</span>
+        </button>
+
         <button id="btn-open-cmdj" class="btn btn-accent" title="Compose shot at playhead (Ctrl+J / Cmd+J)">
           <svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 2.5V13.5M2.5 8H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
           <span>Generate</span>
           <kbd>Ctrl+J</kbd>
         </button>
 
-        <button id="btn-export-otio" class="btn btn-subtle" title="Export OpenTimelineIO (.otio) for DaVinci Resolve / Kdenlive">
-          <span>Export .otio</span>
-        </button>
+        <div class="nle-export-dropdown" id="nle-export-dropdown">
+          <button id="btn-export-nle" class="btn btn-subtle" aria-haspopup="menu" aria-expanded="false" title="Export timeline for DaVinci Resolve, Final Cut Pro, Premiere Pro, or Kdenlive">
+            <span>Export NLE</span>
+            <span class="caret">▾</span>
+          </button>
+          <div id="nle-export-menu" class="export-popover hidden" role="menu">
+            <div class="export-popover-head">EXPORT TIMELINE INTERCHANGE</div>
+            <button class="export-item" data-nle-format="otio" role="menuitem">
+              <div class="export-item-main">
+                <strong>OpenTimelineIO</strong>
+                <span class="export-ext mono">.otio</span>
+              </div>
+              <small>DaVinci Resolve / Kdenlive / Universal</small>
+            </button>
+            <button class="export-item" data-nle-format="fcpxml" role="menuitem">
+              <div class="export-item-main">
+                <strong>Final Cut Pro</strong>
+                <span class="export-ext mono">.fcpxml</span>
+              </div>
+              <small>FCPXML v1.11 · export_otio.py</small>
+            </button>
+            <button class="export-item" data-nle-format="fcp7xml" role="menuitem">
+              <div class="export-item-main">
+                <strong>Premiere Pro (FCP7)</strong>
+                <span class="export-ext mono">.xml</span>
+              </div>
+              <small>xmeml v5 · export_otio.py</small>
+            </button>
+            <button class="export-item" data-nle-format="kdenlive" role="menuitem">
+              <div class="export-item-main">
+                <strong>Kdenlive Native</strong>
+                <span class="export-ext mono">.kdenlive</span>
+              </div>
+              <small>MLT XML · kdenlive_bridge.py</small>
+            </button>
+            <div class="export-popover-sep"></div>
+            <button class="export-item export-item-resolve" data-nle-format="resolve-import" role="menuitem">
+              <div class="export-item-main">
+                <strong>Send to DaVinci Resolve</strong>
+                <span class="export-ext mono">LIVE</span>
+              </div>
+              <small>resolve_bridge.py import-otio (auto --mock fallback)</small>
+            </button>
+          </div>
+        </div>
 
         <button id="btn-save-manifest" class="btn btn-primary" title="Validate and save manifest.json (with .bak safety)">
           <span>Save</span>
@@ -187,7 +234,15 @@
               </div>
             </div>
 
-            <div class="inspector-scroll">
+            <div class="inspector-subbar">
+              <div class="segmented-sm" id="insp-tab-toggle">
+                <button class="seg-btn active" data-insp-tab="details">Details</button>
+                <button class="seg-btn" data-insp-tab="qc-diff">QC &amp; Diff <span id="insp-diff-dot" class="diff-dot hidden"></span></button>
+              </div>
+              <span id="insp-qc-summary-chip" class="mono muted" style="font-size:10px;">QC Ready</span>
+            </div>
+
+            <div id="insp-details-pane" class="inspector-scroll">
               <div class="field-group">
                 <label for="insp-title">Shot Title</label>
                 <input id="insp-title" type="text" class="input" placeholder="Shot title..." />
@@ -244,6 +299,28 @@
                   <span id="insp-prompt-meta" class="muted mono">0 words</span>
                 </div>
                 <textarea id="insp-prompt" class="textarea mono" rows="7" spellcheck="false"></textarea>
+              </div>
+            </div>
+
+            <div id="insp-qc-diff-pane" class="inspector-scroll hidden">
+              <div class="studio-card qc-card">
+                <div class="card-head">
+                  <span class="card-title">SHOT QC TELEMETRY</span>
+                  <span id="qc-pass-pill" class="status-pill rendered">PASS</span>
+                </div>
+                <div id="qc-metrics-grid" class="qc-metrics-grid"></div>
+              </div>
+
+              <div class="studio-card diff-card">
+                <div class="card-head">
+                  <span class="card-title">MANIFEST DIFF (VS LAST SAVED)</span>
+                  <div class="diff-head-actions">
+                    <span id="insp-diff-status" class="mono muted" style="font-size:10px;">Clean</span>
+                    <button id="btn-revert-shot" class="btn btn-xs btn-ghost" disabled title="Revert this shot to last saved manifest">Revert</button>
+                  </div>
+                </div>
+                <div id="insp-field-diffs" class="field-diff-list"></div>
+                <div id="insp-prompt-diff" class="prompt-diff-viewer mono"></div>
               </div>
             </div>
           </aside>
@@ -356,6 +433,51 @@
               </div>
             </div>
 
+            <!-- Angles 2.0: Interactive 3D Orbit / Elevation / Zoom Camera Gizmo -->
+            <div class="studio-card angles-card" id="sb-angles-card">
+              <div class="card-head">
+                <span class="card-title">ANGLES 2.0 · 3D CAMERA</span>
+                <span id="sb-angle-readout" class="mono emotion-pill">+0° · +10° · 1.0×</span>
+              </div>
+              <div class="angles-stage-wrap">
+                <canvas id="sb-angles-canvas" class="angles-canvas" aria-label="Interactive 3D Camera Orbit Gizmo"></canvas>
+                <div class="angles-stage-hint mono">Drag to orbit · Scroll zoom</div>
+              </div>
+              <div class="angles-snaps" id="sb-angle-snaps">
+                <button class="angle-snap-btn" data-az="0" data-el="0" data-zoom="1.0">Front 0°</button>
+                <button class="angle-snap-btn" data-az="-45" data-el="15" data-zoom="1.2">3/4 Left</button>
+                <button class="angle-snap-btn" data-az="90" data-el="5" data-zoom="1.3">Profile 90°</button>
+                <button class="angle-snap-btn" data-az="180" data-el="10" data-zoom="1.0">Back 180°</button>
+                <button class="angle-snap-btn" data-az="45" data-el="40" data-zoom="1.1">High Iso +40°</button>
+                <button class="angle-snap-btn" data-az="-25" data-el="-20" data-zoom="1.5">Low Hero -20°</button>
+              </div>
+              <div class="angles-sliders">
+                <div class="angle-slider-row">
+                  <span class="mono">AZ</span>
+                  <input id="sb-angle-az" type="range" min="-180" max="180" step="1" value="0" aria-label="Camera Azimuth" />
+                  <span id="sb-angle-az-val" class="mono angle-val">0°</span>
+                </div>
+                <div class="angle-slider-row">
+                  <span class="mono">EL</span>
+                  <input id="sb-angle-el" type="range" min="-45" max="80" step="1" value="10" aria-label="Camera Elevation" />
+                  <span id="sb-angle-el-val" class="mono angle-val">+10°</span>
+                </div>
+                <div class="angle-slider-row">
+                  <span class="mono">ZM</span>
+                  <input id="sb-angle-zoom" type="range" min="0.5" max="3.0" step="0.1" value="1.0" aria-label="Camera Zoom" />
+                  <span id="sb-angle-zoom-val" class="mono angle-val">1.0×</span>
+                </div>
+              </div>
+              <div class="angles-prompt-box">
+                <div class="angles-prompt-label">REPROJECTION PROMPT PREVIEW</div>
+                <div id="sb-angle-prompt" class="angles-prompt-text mono"></div>
+              </div>
+              <div class="angles-actions">
+                <button id="btn-sb-apply-angle" class="btn btn-xs btn-accent">Apply Angle to Shot</button>
+                <button id="btn-sb-add-angle-layer" class="btn btn-xs btn-subtle">+ change_angle Layer</button>
+              </div>
+            </div>
+
             <!-- Interactive SVG 8-Emotion Radial Wheel -->
             <div class="studio-card">
               <div class="card-head">
@@ -457,6 +579,7 @@
                   <button class="seg-btn active" data-mode="split">Split Wipe</button>
                   <button class="seg-btn" data-mode="before">Source</button>
                   <button class="seg-btn" data-mode="after">Stack Preview</button>
+                  <button class="seg-btn seg-btn-mask" data-mode="mask" id="btn-er-draw-mask">Draw Mask</button>
                 </div>
               </div>
             </div>
@@ -482,6 +605,26 @@
                 <!-- Interactive Wipe Handle -->
                 <div class="er-wipe-divider" id="er-wipe-divider" style="left: 50%;">
                   <div class="er-wipe-knob" title="Drag to compare Before / After">◀ ▶</div>
+                </div>
+
+                <!-- Draw-to-Edit Interactive Mask & SAM2 Canvas Overlay -->
+                <canvas id="er-mask-canvas" class="er-mask-canvas hidden" aria-label="Draw-to-Edit brush and SAM2 point masking canvas"></canvas>
+                <div id="er-mask-badge" class="er-mask-badge hidden mono">DRAW-TO-EDIT MASK · 0+ / 0− SAM2 PTS</div>
+                <div id="er-mask-toolbar" class="er-mask-toolbar hidden" role="toolbar" aria-label="Mask drawing tools">
+                  <div class="mask-tool-group" id="er-mask-tool-toggle">
+                    <button class="mask-tool-btn active" data-tool="brush" title="Paint freehand mask brush">Brush</button>
+                    <button class="mask-tool-btn tool-pos" data-tool="pos" title="SAM2 Include Point (Left-click +, Right-click -)">SAM2 +</button>
+                    <button class="mask-tool-btn tool-neg" data-tool="neg" title="SAM2 Exclude Point (-)">SAM2 −</button>
+                  </div>
+                  <div class="mask-radius-wrap" id="er-mask-radius-wrap">
+                    <span class="mono muted">Size</span>
+                    <input id="er-mask-radius" type="range" min="8" max="80" value="32" step="2" aria-label="Brush radius" />
+                    <span id="er-mask-radius-val" class="mono">32px</span>
+                  </div>
+                  <span class="mask-tb-sep"></span>
+                  <button id="btn-mask-undo" class="btn btn-xs btn-ghost" title="Undo last stroke or point">Undo</button>
+                  <button id="btn-mask-clear" class="btn btn-xs btn-ghost" title="Clear mask and points">Clear</button>
+                  <button id="btn-mask-apply" class="btn btn-xs btn-accent" title="Save mask PNG + SAM2 JSON and attach inpaint layer">Apply to Inpaint Layer</button>
                 </div>
               </div>
             </div>
@@ -518,7 +661,10 @@
                 <span class="pane-kicker">V2V LAYER STACK</span>
                 <span id="er-layer-count" class="mono badge-id">0 layers</span>
               </div>
-              <span class="muted mono">Non-Destructive</span>
+              <div class="pane-header-right">
+                <button id="btn-er-toggle-angles" class="btn-icon-text" title="Toggle Angles 2.0 3D Camera Drawer">3D Angle</button>
+                <span class="muted mono" style="font-size:10px;">Non-Destructive</span>
+              </div>
             </div>
 
             <!-- 8-Op Quick Add Palette -->
@@ -534,6 +680,47 @@
                 <button class="op-chip op-comfy" data-op="upscale"><span>upscale</span><small>COMFY</small></button>
                 <button class="op-chip op-api" data-op="reframe"><span>reframe</span><small>API</small></button>
               </div>
+            </div>
+
+            <!-- Compact Collapsible Angles 2.0 Drawer for change_angle Layers -->
+            <div id="er-angles-drawer" class="er-angles-drawer hidden">
+              <div class="card-head">
+                <span class="card-title">ANGLES 2.0 · CHANGE_ANGLE RIG</span>
+                <div class="pane-header-right">
+                  <span id="er-angle-readout" class="mono emotion-pill">+45° · +25° · 1.4×</span>
+                  <button id="btn-er-close-angles" class="icon-btn" title="Collapse Angles drawer">✕</button>
+                </div>
+              </div>
+              <div class="angles-stage-wrap angles-stage-compact">
+                <canvas id="er-angles-canvas" class="angles-canvas" aria-label="Editing Room 3D Camera Orbit Gizmo"></canvas>
+              </div>
+              <div class="angles-snaps" id="er-angle-snaps">
+                <button class="angle-snap-btn" data-az="0" data-el="0" data-zoom="1.0">Front 0°</button>
+                <button class="angle-snap-btn" data-az="-45" data-el="15" data-zoom="1.2">3/4 Left</button>
+                <button class="angle-snap-btn" data-az="90" data-el="5" data-zoom="1.3">Profile 90°</button>
+                <button class="angle-snap-btn" data-az="180" data-el="10" data-zoom="1.0">Back 180°</button>
+                <button class="angle-snap-btn" data-az="45" data-el="40" data-zoom="1.1">High Iso +40°</button>
+                <button class="angle-snap-btn" data-az="-25" data-el="-20" data-zoom="1.5">Low Hero -20°</button>
+              </div>
+              <div class="angles-sliders">
+                <div class="angle-slider-row">
+                  <span class="mono">AZ</span>
+                  <input id="er-angle-az" type="range" min="-180" max="180" step="1" value="45" />
+                  <span id="er-angle-az-val" class="mono angle-val">+45°</span>
+                </div>
+                <div class="angle-slider-row">
+                  <span class="mono">EL</span>
+                  <input id="er-angle-el" type="range" min="-45" max="80" step="1" value="25" />
+                  <span id="er-angle-el-val" class="mono angle-val">+25°</span>
+                </div>
+                <div class="angle-slider-row">
+                  <span class="mono">ZM</span>
+                  <input id="er-angle-zoom" type="range" min="0.5" max="3.0" step="0.1" value="1.4" />
+                  <span id="er-angle-zoom-val" class="mono angle-val">1.4×</span>
+                </div>
+              </div>
+              <div id="er-angle-prompt" class="angles-prompt-text mono"></div>
+              <button id="btn-er-apply-angle-layer" class="btn btn-xs btn-accent" style="width:100%;">Add / Update change_angle Layer</button>
             </div>
 
             <!-- Layer Cards List -->
@@ -601,6 +788,25 @@
           </div>
         </div>
 
+        <!-- Live Cost & Local Compute Estimator Pill -->
+        <div class="cost-estimator-pill" id="cmdj-cost-estimator">
+          <div class="cost-col cost-cloud">
+            <span class="cost-kicker">CLOUD API ESTIMATE</span>
+            <div class="cost-val-row">
+              <strong id="cmdj-cloud-cost" class="mono">$0.48</strong>
+              <span id="cmdj-cloud-detail" class="mono muted">8s × $0.06/s · i2va</span>
+            </div>
+          </div>
+          <div class="cost-vs mono">VS</div>
+          <div class="cost-col cost-local active" id="cmdj-local-box">
+            <span class="cost-kicker">LOCAL GPU · COMFYUI / UNIFIED MEMORY</span>
+            <div class="cost-val-row">
+              <strong class="mono emerald">$0.00</strong>
+              <span id="cmdj-local-savings" class="savings-pill mono">Save $0.48</span>
+            </div>
+          </div>
+        </div>
+
         <div class="field-group">
           <label>Camera Preset</label>
           <div class="preset-chips" id="cmdj-camera-presets">
@@ -636,9 +842,15 @@
       </div>
 
       <div class="modal-footer">
-        <div class="exec-mode-toggle" id="cmdj-exec-toggle">
-          <button class="seg-btn active" data-dry="true">Dry-Run (Safe)</button>
-          <button class="seg-btn" data-dry="false">Live Render (/v1/videos)</button>
+        <div class="modal-footer-left">
+          <div class="exec-mode-toggle" id="cmdj-exec-toggle">
+            <button class="seg-btn active" data-dry="true">Dry-Run (Safe)</button>
+            <button class="seg-btn" data-dry="false">Live Render</button>
+          </div>
+          <div class="exec-mode-toggle" id="cmdj-route-toggle" title="Select Cloud API or Local ComfyUI compute backend">
+            <button class="seg-btn active" data-route="cloud">Cloud API /v1/videos</button>
+            <button class="seg-btn" data-route="local">Local ComfyUI</button>
+          </div>
         </div>
         <div class="modal-footer-actions">
           <button id="btn-cmdj-cancel" class="btn btn-ghost">Cancel <kbd>Esc</kbd></button>

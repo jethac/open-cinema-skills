@@ -7,7 +7,7 @@ description: "Round-trip open-cinema-skills productions with DaVinci Resolve, Kd
 
 Round-trip `open-cinema-skills` productions between `manifest.json` and professional non-linear editors (DaVinci Resolve, Kdenlive, Adobe Premiere Pro, Final Cut Pro) with zero external Python dependencies and zero cloud lock-in.
 
-Read [resolve-and-kdenlive.md](references/resolve-and-kdenlive.md) for concrete setup steps, hotkey bindings (AutoHotkey on Windows, Raycast/Shortcuts on macOS, Stream Deck), marker conventions, and Kdenlive native `.kdenlive` + `.otio` workflows.
+Read [resolve-and-kdenlive.md](references/resolve-and-kdenlive.md) for Resolve/Kdenlive setup steps, hotkey bindings, and marker conventions, and [premiere-and-fcp.md](references/premiere-and-fcp.md) for Adobe Premiere Pro (`xmeml` v5 `.xml`) and Final Cut Pro (`fcpxml` v1.11 `.fcpxml`) workflows, rational frame math, and relinking tips.
 
 ## 1. DaVinci Resolve Playhead Bridge (`resolve_bridge.py`)
 
@@ -45,18 +45,33 @@ python scripts/kdenlive_bridge.py --manifest path/to/manifest.json --output path
 python scripts/kdenlive_bridge.py --manifest path/to/manifest.json --output path/to/project.kdenlive --dry-run
 ```
 
-## 3. Exporting OpenTimelineIO (`export_otio.py`)
+## 3. Exporting Timeline Files (`export_otio.py`)
+
+`export_otio.py` supports `.otio` (OpenTimelineIO), `.fcpxml` (Final Cut Pro X v1.11), and `.xml` (Premiere Pro / FCP7 `xmeml` v5) using Python 3.11+ stdlib only — no external `otioconvert` required. The output format is auto-detected from `--output` (`.fcpxml` -> `fcpxml`, `.xml` -> `fcp7xml`, else `otio`), or set explicitly via `--format`:
 
 ```bash
 # Export using rendered clips (prefers renders/staged/<id>.mp4, falls back to renders/clips/<id>.mp4)
 python scripts/export_otio.py path/to/manifest.json --output path/to/project.otio
 
-# Export an offline rough-cut timeline before all shots are rendered (uses MissingReference.1)
-python scripts/export_otio.py path/to/manifest.json --output path/to/rough_cut.otio --no-missing-error
+# Export 1-click Final Cut Pro X timeline (.fcpxml v1.11)
+python scripts/export_otio.py path/to/manifest.json --output path/to/project.fcpxml
 
-# Export with absolute file:// URIs (useful when moving .otio across directories)
+# Export 1-click Adobe Premiere Pro / DaVinci Resolve timeline (FCP7 XML xmeml v5)
+python scripts/export_otio.py path/to/manifest.json --output path/to/project.xml
+
+# Explicit --format override & offline rough-cut before all shots are rendered
+python scripts/export_otio.py path/to/manifest.json --output path/to/rough_cut.xml --format fcp7xml --no-missing-error
+
+# Export .otio with absolute file:// URIs (useful when moving .otio across directories)
 python scripts/export_otio.py path/to/manifest.json --output path/to/project.otio --absolute-paths
 ```
+
+### Importing into Premiere Pro & Final Cut Pro
+
+- **Adobe Premiere Pro**: **File > Import...** and select the exported `.xml` (`xmeml` v5) file. Creates a sequence with frame-locked `V1` video, stereo `A1`/`A2` linked audio, `file://localhost/` media paths, and Act/category/prompt markers.
+- **Final Cut Pro**: **File > Import > XML...** and select the exported `.fcpxml` (v1.11) file. Creates a Library/Event/Project `<spine>` with rational `frameDuration`, `<asset-clip>` entries, `<title>` cards, nested `<marker>` / `<keyword>` metadata, and `<caption role="iTT">` dialogue captions.
+
+See [premiere-and-fcp.md](references/premiere-and-fcp.md) for rational frame math, media relinking, and round-trip re-render details.
 
 ### Track & Clip Layout
 

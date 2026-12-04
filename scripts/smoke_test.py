@@ -403,12 +403,61 @@ def main() -> int:
         for ui_file in ("index.html", "studio.css", "studio.js"):
             assert (SCRIPTS_DIR.parent / "ui" / "studio" / ui_file).exists(), f"Missing Studio UI file: {ui_file}"
 
+        # 12. v0.6 checks: FCPXML & FCP7XML export, Angles 2.0, Audio Studio (voice/foley/mix-stems), and Local MCP server
+        fcpxml_out = work / "smoke.fcpxml"
+        fcp7_out = work / "smoke.xml"
+        subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "export_otio.py"), str(manifest_path), "--format", "fcpxml", "--output", str(fcpxml_out)],
+            check=True,
+        )
+        subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "export_otio.py"), str(manifest_path), "--format", "fcp7xml", "--output", str(fcp7_out)],
+            check=True,
+        )
+        assert "<fcpxml" in fcpxml_out.read_text(encoding="utf-8"), "Invalid FCPXML output"
+        assert "<xmeml" in fcp7_out.read_text(encoding="utf-8"), "Invalid FCP7XML output"
+
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "angles_control.py"),
+                "--image", str(anchor),
+                "--preset", "three-quarter-right",
+                "--backend", "comfy",
+                "--dry-run",
+            ],
+            check=True,
+        )
+        for wf in sorted((SCRIPTS_DIR.parent / "skills" / "audio-sound-design" / "workflows").glob("*.json")):
+            parsed = json.loads(wf.read_text(encoding="utf-8"))
+            assert isinstance(parsed, dict) and parsed, f"Invalid audio workflow JSON: {wf}"
+
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "audio_studio.py"),
+                "foley",
+                "--video", str(clips_dir / "s01.mp4"),
+                "--prompt", "Rain on cedar planks",
+                "--output", str(work / "foley.wav"),
+                "--dry-run",
+            ],
+            check=True,
+        )
+
+        mcp_out = subprocess.run(
+            [sys.executable, str(SCRIPTS_DIR / "mcp_server.py"), "--list-tools"],
+            check=True, capture_output=True, text=True,
+        )
+        mcp_doc = json.loads(mcp_out.stdout)
+        mcp_tools = mcp_doc.get("tools", []) if isinstance(mcp_doc, dict) else mcp_doc
+        assert isinstance(mcp_tools, list) and len(mcp_tools) >= 10, "Cinema MCP server tool catalog missing"
+
         print(
-            f"\nSMOKE TEST PASS (ALL v0.5 SCRIPTS, {len(plugin['skills'])} SKILLS): "
+            f"\nSMOKE TEST PASS (ALL v0.6 SCRIPTS, {len(plugin['skills'])} SKILLS): "
             f"16:9={vstream16['width']}x{vstream16['height']} ({dur16:.2f}s), "
             f"9:16={vstream9['width']}x{vstream9['height']}, "
             f"otio_clips={len(otio_doc['tracks']['children'][0]['children'])}, "
             f"edit_room_shots={len(session_data['shots'])}, "
+            f"mcp_tools={len(mcp_tools)}, "
             f"contact_sheet={sheet.stat().st_size} bytes"
         )
         return 0

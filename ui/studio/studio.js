@@ -35,10 +35,13 @@
   const state = {
     project: null,
     manifest: null,
+    savedManifestSnapshot: null,
     shotsMetaById: {},
+    qcCache: {},
     assets: {},
     v2v: null,
     activeTab: "timeline",
+    inspTab: "details",
     selectedShotId: null,
     playheadSec: 0,
     fps: 24,
@@ -60,9 +63,21 @@
       preset: "35mm Push-In",
       refs: [],
       dryRun: true,
+      route: "cloud", // "cloud" | "local"
+      cloudRate: 0.06,
     },
+    erMask: {
+      tool: "brush", // "brush" | "pos" | "neg"
+      radius: 32,
+      byShot: {},
+    },
+    sbAngle: { azimuth: 0, elevation: 10, zoom: 1.0 },
+    erAngle: { azimuth: 45, elevation: 25, zoom: 1.4, open: false },
     dragShotId: null,
   };
+
+  let sbAngleGizmo = null;
+  let erAngleGizmo = null;
 
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -210,6 +225,7 @@
     const data = await apiJson("/api/project");
     state.project = data;
     state.manifest = data.manifest;
+    state.qcCache = {};
     state.assets = data.assets || {};
     state.v2v = data.v2v_manifest;
     state.fps = Number((data.metrics && data.metrics.fps) || 24);
@@ -225,6 +241,7 @@
     $("#btn-source-master").disabled = !data.master_video;
 
     recomputeTimelineLayout();
+    state.savedManifestSnapshot = JSON.parse(JSON.stringify(state.manifest));
 
     const shots = getShots();
     if (shots.length > 0) {
@@ -236,6 +253,7 @@
     }
 
     renderAll();
+    updateTopbarComputePill();
     if (state.selectedShotId) {
       loadMonitorForShot(state.selectedShotId, 1.2);
     }
@@ -243,6 +261,7 @@
 
   function renderAll() {
     recomputeTimelineLayout();
+    state.savedManifestSnapshot = JSON.parse(JSON.stringify(state.manifest));
     renderActFilterPills();
     renderTimeline();
     renderNleInspector();
@@ -263,8 +282,13 @@
 
     if (tabName === "storyboard") {
       renderStoryboard();
+      if (sbAngleGizmo) requestAnimationFrame(() => sbAngleGizmo.render());
     } else if (tabName === "editing-room") {
       renderEditingRoom();
+      requestAnimationFrame(() => {
+        syncMaskCanvasSize();
+        if (erAngleGizmo && state.erAngle.open) erAngleGizmo.render();
+      });
     } else if (tabName === "timeline") {
       renderTimeline();
     }
@@ -506,6 +530,8 @@
         strip.appendChild(chip);
       }
     }
+
+    renderShotQcAndDiff();
   }
 
   function bindInspectorInputs() {
@@ -515,6 +541,7 @@
       fn(shot);
       setDirty(true);
       recomputeTimelineLayout();
+    state.savedManifestSnapshot = JSON.parse(JSON.stringify(state.manifest));
       renderTimeline();
       renderNleInspector();
     };
@@ -553,6 +580,7 @@
         shot.prompt = e.target.value;
       }
       setDirty(true);
+      updateDiffIndicatorOnly();
     });
 
     $("#btn-move-shot-left").addEventListener("click", () => moveSelectedShot(-1));
@@ -888,6 +916,7 @@
     state.cmdj.refs = current && current.first_frame ? [current.first_frame] : (assetKeys.length ? [assetKeys[0]] : []);
     renderCmdJRefGrid();
     updateCmdJDurationReadout();
+    updateCmdJCostEstimator();
 
     $("#modal-cmdj").classList.remove("hidden");
     setTimeout(() => $("#cmdj-shot-title").focus(), 40);
@@ -901,6 +930,56 @@
     const dur = parseInt($("#cmdj-duration").value, 10) || 8;
     const ceil = SHOT_CEILING[dur] || 3;
     $("#cmdj-dur-readout").textContent = `${dur}s · Max ${ceil} internal cuts`;
+    updateCmdJCostEstimator();
+  }
+
+  function updateCmdJCostEstimator() {
+    const dur = parseInt($("#cmdj-duration").value, 10) || 8;
+    const mode = ($("#cmdj-mode") && $("#cmdj-mode").value) || "i2va";
+    const kind = state.cmdj.kind;
+    let rate = state.cmdj.cloudRate;
+    if (kind === "title_card") {
+      rate = 0;
+    } else if (mode === "full-reference" || mode === "fl2va") {
+      rate = 0.08;
+    }
+    const cloudCost = dur * rate;
+    const cloudStr = `$${cloudCost.toFixed(2)}`;
+
+    const costEl = $("#cmdj-cloud-cost");
+    const detailEl = $("#cmdj-cloud-detail");
+    const savEl = $("#cmdj-local-savings");
+    if (costEl) costEl.textContent = cloudStr;
+    if (detailEl) {
+      detailEl.textContent = kind === "title_card"
+        ? "Local ffmpeg card · $0.00/s"
+        : `${dur}s × $${rate.toFixed(2)}/s · ${mode}`;
+    }
+    if (savEl) {
+      savEl.textContent = cloudCost > 0 ? `Save ${cloudStr}` : "Local $0.00";
+    }
+
+    const cloudCol = $(".cost-col.cost-cloud");
+    const localCol = $("#cmdj-local-box");
+    if (cloudCol && localCol) {
+      const isLocal = state.cmdj.route === "local" || kind === "title_card";
+      cloudCol.classList.toggle("active", !isLocal);
+      localCol.classList.toggle("active", isLocal);
+    }
+    updateTopbarComputePill();
+  }
+
+  function updateTopbarComputePill() {
+    const pill = $("#topbar-compute-pill");
+    const label = $("#topbar-compute-label");
+    if (!pill || !label) return;
+    const totalSec = getTotalDuration();
+    const projectCloudEst = (totalSec * state.cmdj.cloudRate).toFixed(2);
+    const isLocal = state.cmdj.route === "local" || !(state.project && state.project.metrics && state.project.metrics.api_configured);
+    pill.classList.toggle("local", isLocal);
+    pill.classList.toggle("cloud", !isLocal);
+    label.textContent = isLocal ? "LOCAL $0.00" : `CLOUD ~$${projectCloudEst}`;
+    pill.title = `Timeline (${Math.round(totalSec)}s): Cloud API ref ~$${projectCloudEst} ($${state.cmdj.cloudRate.toFixed(2)}/s) vs $0.00 Local GPU (ComfyUI / Unified Memory). Click to open Composer.`;
   }
 
   function renderCmdJRefGrid() {
@@ -954,6 +1033,7 @@
         reference_assets: [...state.cmdj.refs],
         first_frame: state.cmdj.refs[0] || null,
         dry_run: state.cmdj.dryRun,
+        backend_route: state.cmdj.route,
       };
 
       const res = await apiJson("/api/generate-at-playhead", {
@@ -1089,6 +1169,16 @@
     $("#optics-summary").textContent = `${st.lens} · ${st.aperture} · ${st.tempo}`;
 
     renderEmotionWheel(st.emotion, st.intensity || 2);
+
+    const ang = st.angle || { azimuth: 0, elevation: 10, zoom: 1.0 };
+    state.sbAngle = {
+      azimuth: Number(ang.azimuth ?? 0),
+      elevation: Number(ang.elevation ?? 10),
+      zoom: Number(ang.zoom ?? 1.0),
+    };
+    if (sbAngleGizmo) {
+      sbAngleGizmo.setValues(state.sbAngle, false);
+    }
 
     $$("#lens-picker .opt-pill").forEach((b) => b.classList.toggle("active", b.dataset.lens === st.lens));
     $$("#aperture-picker .opt-pill").forEach((b) => b.classList.toggle("active", b.dataset.ap === st.aperture));
@@ -1333,7 +1423,27 @@
   function applyErViewMode() {
     const afterLayer = $("#er-after-layer");
     const divider = $("#er-wipe-divider");
-    if (state.erViewMode === "before") {
+    const maskCanvas = $("#er-mask-canvas");
+    const maskToolbar = $("#er-mask-toolbar");
+    const maskBadge = $("#er-mask-badge");
+    const lblBefore = $(".er-label-before");
+    const lblAfter = $("#er-label-after");
+
+    const isMask = state.erViewMode === "mask";
+    maskCanvas.classList.toggle("hidden", !isMask);
+    maskToolbar.classList.toggle("hidden", !isMask);
+    maskBadge.classList.toggle("hidden", !isMask);
+    if (lblBefore) lblBefore.classList.toggle("hidden", isMask);
+    if (lblAfter) lblAfter.classList.toggle("hidden", isMask);
+
+    if (isMask) {
+      afterLayer.style.clipPath = "inset(0 0 0 100%)";
+      divider.classList.add("hidden");
+      requestAnimationFrame(() => {
+        syncMaskCanvasSize();
+        redrawMaskCanvas();
+      });
+    } else if (state.erViewMode === "before") {
       afterLayer.style.clipPath = "inset(0 0 0 100%)";
       divider.classList.add("hidden");
     } else if (state.erViewMode === "after") {
@@ -1371,6 +1481,28 @@
         .concat(assetKeys.map((k) => `<option value="${k}" ${layer.ref === k ? "selected" : ""}>${k}</option>`))
         .join("");
 
+      const params = layer.params || {};
+      let extraMetaHtml = "";
+      if (layer.op === "inpaint" && (params.mask_png || params.coordinates_positive)) {
+        const pCnt = (params.coordinates_positive || []).length;
+        const nCnt = (params.coordinates_negative || []).length;
+        extraMetaHtml = `
+          <div class="layer-mask-meta">
+            <span>SAM2 Mask · ${pCnt}+ / ${nCnt}− pts · video_inpaint_remove.json</span>
+            <button class="btn btn-xs btn-ghost" data-act="edit-mask" style="height:18px;padding:0 5px;">Edit Mask</button>
+          </div>
+        `;
+      } else if (layer.op === "change_angle" && params.azimuth !== undefined) {
+        const azS = params.azimuth >= 0 ? `+${params.azimuth}°` : `${params.azimuth}°`;
+        const elS = params.elevation >= 0 ? `+${params.elevation}°` : `${params.elevation}°`;
+        extraMetaHtml = `
+          <div class="layer-mask-meta" style="border-color:rgba(56,189,248,0.35);background:rgba(56,189,248,0.08);color:#bae6fd;">
+            <span>Angles 2.0 · AZ ${azS} · EL ${elS} · ${Number(params.zoom || 1).toFixed(1)}×</span>
+            <button class="btn btn-xs btn-ghost" data-act="edit-angle" style="height:18px;padding:0 5px;">3D Rig</button>
+          </div>
+        `;
+      }
+
       card.innerHTML = `
         <div class="layer-card-head">
           <div class="layer-card-title">
@@ -1385,6 +1517,7 @@
             <button class="icon-btn" data-act="delete" title="Delete layer">✕</button>
           </div>
         </div>
+        ${extraMetaHtml}
         <div class="layer-meta-row">
           <select class="select mono" data-field="backend" aria-label="Layer backend">
             <option value="api" ${layer.backend === "api" ? "selected" : ""}>backend: api (/v1/videos)</option>
@@ -1394,6 +1527,24 @@
         </div>
         <textarea class="textarea" rows="2" data-field="prompt" placeholder="V2V edit instruction...">${escapeHtml(layer.prompt || "")}</textarea>
       `;
+
+      const editMaskBtn = card.querySelector('[data-act="edit-mask"]');
+      if (editMaskBtn) {
+        editMaskBtn.onclick = () => setErViewMode("mask");
+      }
+      const editAngleBtn = card.querySelector('[data-act="edit-angle"]');
+      if (editAngleBtn) {
+        editAngleBtn.onclick = () => {
+          toggleErAnglesDrawer(true);
+          if (erAngleGizmo) {
+            erAngleGizmo.setValues({
+              azimuth: Number(params.azimuth ?? 45),
+              elevation: Number(params.elevation ?? 25),
+              zoom: Number(params.zoom ?? 1.4),
+            });
+          }
+        };
+      }
 
       card.querySelector('[data-act="toggle"]').onclick = () => mutateErLayer({ action: "toggle", shot_id: shot.id, layer_id: layer.layer_id });
       card.querySelector('[data-act="up"]').onclick = () => mutateErLayer({ action: "reorder", shot_id: shot.id, layer_id: layer.layer_id, direction: "up" });
@@ -1454,6 +1605,10 @@
         const active = getErShot();
         if (!active) return;
         const op = chip.dataset.op;
+        if (op === "change_angle") {
+          toggleErAnglesDrawer(true);
+          return;
+        }
         const def = OP_DEFAULTS[op] || { backend: "api", prompt: `Apply ${op} layer.` };
         mutateErLayer({
           action: "add",
@@ -1463,14 +1618,15 @@
           prompt: def.prompt,
         });
         toast(`Stacked ${op} layer on ${active.id}`, "info", 1800);
+        if (op === "inpaint") {
+          setErViewMode("mask");
+        }
       });
     });
 
     $$("#er-view-mode .seg-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.erViewMode = btn.dataset.mode;
-        $$("#er-view-mode .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
-        applyErViewMode();
+        setErViewMode(btn.dataset.mode);
       });
     });
 
@@ -1600,9 +1756,11 @@
       b.addEventListener("click", () => {
         state.cmdj.kind = b.dataset.kind;
         $$("#cmdj-kind-toggle .kind-btn").forEach((x) => x.classList.toggle("active", x === b));
+        updateCmdJCostEstimator();
       });
     });
 
+    $("#cmdj-mode").addEventListener("change", updateCmdJCostEstimator);
     $("#cmdj-duration").addEventListener("input", updateCmdJDurationReadout);
 
     $$("#cmdj-camera-presets .preset-chip").forEach((c) => {
@@ -1619,18 +1777,76 @@
       });
     });
 
-    // Export OTIO
-    $("#btn-export-otio").addEventListener("click", async () => {
-      try {
-        const res = await apiJson("/api/export-otio", {
-          method: "POST",
-          body: JSON.stringify({ no_missing_error: true }),
-        });
-        toast(`Exported ${res.filename} (${res.clip_count || 0} clips, ${res.size_kb || 0} KB)`, "ok", 4500);
-      } catch (err) {
-        toast(`OTIO export failed: ${err.message}`, "err");
+    $$("#cmdj-route-toggle .seg-btn").forEach((b) => {
+      b.addEventListener("click", () => {
+        state.cmdj.route = b.dataset.route === "local" ? "local" : "cloud";
+        $$("#cmdj-route-toggle .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        updateCmdJCostEstimator();
+      });
+    });
+
+    $("#topbar-compute-pill").addEventListener("click", openCmdJModal);
+
+    // 1-Click Export NLE Popover Menu
+    const nleMenu = $("#nle-export-menu");
+    const nleBtn = $("#btn-export-nle");
+    const closeNleMenu = () => {
+      nleMenu.classList.add("hidden");
+      nleBtn.setAttribute("aria-expanded", "false");
+    };
+    nleBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = nleMenu.classList.contains("hidden");
+      nleMenu.classList.toggle("hidden", !willOpen);
+      nleBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    });
+    document.addEventListener("click", (e) => {
+      if (!nleMenu.classList.contains("hidden") && !$("#nle-export-dropdown").contains(e.target)) {
+        closeNleMenu();
       }
     });
+    $$("#nle-export-menu .export-item").forEach((item) => {
+      item.addEventListener("click", async () => {
+        const fmt = item.dataset.nleFormat;
+        closeNleMenu();
+        try {
+          const res = await apiJson("/api/export-nle", {
+            method: "POST",
+            body: JSON.stringify({ format: fmt, no_missing_error: true }),
+          });
+          if (fmt === "resolve-import") {
+            toast(
+              res.note || `Sent ${res.filename} to DaVinci Resolve (${res.clip_count || 0} clips)`,
+              res.fallback_mock ? "warn" : "ok",
+              5600
+            );
+          } else {
+            toast(
+              `Exported ${res.filename} [${fmt.toUpperCase()}] (${res.clip_count || 0} clips, ${res.size_kb || 0} KB)`,
+              "ok",
+              4600
+            );
+          }
+        } catch (err) {
+          toast(`NLE export (${fmt}) failed: ${err.message}`, "err", 5000);
+        }
+      });
+    });
+
+    // Shot Inspector Details | QC & Diff Toggle
+    $$("#insp-tab-toggle .seg-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.inspTab = btn.dataset.inspTab;
+        $$("#insp-tab-toggle .seg-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        $("#insp-details-pane").classList.toggle("hidden", state.inspTab !== "details");
+        $("#insp-qc-diff-pane").classList.toggle("hidden", state.inspTab !== "qc-diff");
+        if (state.inspTab === "qc-diff") {
+          renderShotQcAndDiff();
+        }
+      });
+    });
+
+    $("#btn-revert-shot").addEventListener("click", revertSelectedShot);
 
     // Save Manifest (only when user explicitly clicks Save!)
     $("#btn-save-manifest").addEventListener("click", async () => {
@@ -1639,7 +1855,9 @@
           method: "POST",
           body: JSON.stringify({ manifest: state.manifest }),
         });
+        state.savedManifestSnapshot = JSON.parse(JSON.stringify(state.manifest));
         setDirty(false);
+        renderShotQcAndDiff();
         const warnCount = (res.validation && res.validation.errors ? res.validation.errors.length : 0);
         toast(
           warnCount
@@ -1686,10 +1904,17 @@
         return;
       }
 
-      if (key === "escape" && !$("#modal-cmdj").classList.contains("hidden")) {
-        e.preventDefault();
-        closeCmdJModal();
-        return;
+      if (key === "escape") {
+        if (!$("#nle-export-menu").classList.contains("hidden")) {
+          $("#nle-export-menu").classList.add("hidden");
+          $("#btn-export-nle").setAttribute("aria-expanded", "false");
+          return;
+        }
+        if (!$("#modal-cmdj").classList.contains("hidden")) {
+          e.preventDefault();
+          closeCmdJModal();
+          return;
+        }
       }
 
       if ((e.ctrlKey || e.metaKey) && key === "enter" && !$("#modal-cmdj").classList.contains("hidden")) {
@@ -1738,12 +1963,1066 @@
     });
   }
 
+  /* ==================== V0.6: SHOT INSPECTOR QC & DIFF ==================== */
+  function getSavedShotById(shotId) {
+    if (!state.savedManifestSnapshot || !Array.isArray(state.savedManifestSnapshot.shots)) return null;
+    return state.savedManifestSnapshot.shots.find((s) => s.id === shotId) || null;
+  }
+
+  function computeShotFieldDiffs(saved, current) {
+    if (!saved) return [{ key: "shot", oldVal: "(new)", newVal: current.id }];
+    const keys = ["title", "category", "mode", "duration_sec", "act", "first_frame"];
+    const diffs = [];
+    for (const k of keys) {
+      const a = saved[k] ?? "";
+      const b = current[k] ?? "";
+      if (String(a) !== String(b)) {
+        diffs.push({ key: k, oldVal: String(a || "—"), newVal: String(b || "—") });
+      }
+    }
+    const sa = saved.studio || {};
+    const sb = current.studio || {};
+    for (const sk of ["emotion", "lens", "aperture", "camera_move", "tempo"]) {
+      if (sa[sk] !== undefined && sb[sk] !== undefined && String(sa[sk]) !== String(sb[sk])) {
+        diffs.push({ key: `studio.${sk}`, oldVal: String(sa[sk]), newVal: String(sb[sk]) });
+      }
+    }
+    if (sb.angle && JSON.stringify(sa.angle || null) !== JSON.stringify(sb.angle)) {
+      const fmtA = (g) => g ? `AZ ${g.azimuth >= 0 ? "+" : ""}${g.azimuth}° / EL ${g.elevation >= 0 ? "+" : ""}${g.elevation}° / ${Number(g.zoom).toFixed(1)}×` : "default";
+      diffs.push({ key: "studio.angle", oldVal: fmtA(sa.angle), newVal: fmtA(sb.angle) });
+    }
+    return diffs;
+  }
+
+  function computeLineDiff(oldText, newText) {
+    const a = String(oldText || "").split("\n");
+    const b = String(newText || "").split("\n");
+    if (oldText === newText) return [];
+    const lines = [];
+    const maxLen = Math.max(a.length, b.length);
+    for (let i = 0; i < maxLen; i++) {
+      const la = a[i];
+      const lb = b[i];
+      if (la === lb) {
+        if (lines.length && lines[lines.length - 1].kind !== "ctx") {
+          lines.push({ kind: "ctx", text: `  ${la}` });
+        }
+      } else {
+        if (la !== undefined) lines.push({ kind: "del", text: `- ${la}` });
+        if (lb !== undefined) lines.push({ kind: "add", text: `+ ${lb}` });
+      }
+    }
+    return lines;
+  }
+
+  function updateDiffIndicatorOnly() {
+    const shot = getShotById(state.selectedShotId);
+    if (!shot) return;
+    const saved = getSavedShotById(shot.id);
+    const fDiffs = computeShotFieldDiffs(saved, shot);
+    const oldPrompt = saved ? (saved.category === "title_card" ? JSON.stringify(saved.title_card || {}, null, 2) : (saved.prompt || "")) : "";
+    const curPrompt = shot.category === "title_card" ? JSON.stringify(shot.title_card || {}, null, 2) : (shot.prompt || "");
+    const hasChanges = fDiffs.length > 0 || oldPrompt !== curPrompt;
+    $("#insp-diff-dot").classList.toggle("hidden", !hasChanges);
+    if (state.inspTab === "qc-diff") {
+      renderShotQcAndDiff();
+    }
+  }
+
+  function renderShotQcAndDiff() {
+    const shot = getShotById(state.selectedShotId);
+    const meta = getShotMeta(state.selectedShotId);
+    if (!shot || !meta) return;
+
+    const saved = getSavedShotById(shot.id);
+    const fDiffs = computeShotFieldDiffs(saved, shot);
+    const oldPrompt = saved ? (saved.category === "title_card" ? JSON.stringify(saved.title_card || {}, null, 2) : (saved.prompt || "")) : "";
+    const curPrompt = shot.category === "title_card" ? JSON.stringify(shot.title_card || {}, null, 2) : (shot.prompt || "");
+    const pDiffs = computeLineDiff(oldPrompt, curPrompt);
+    const hasChanges = fDiffs.length > 0 || pDiffs.length > 0;
+
+    $("#insp-diff-dot").classList.toggle("hidden", !hasChanges);
+    $("#insp-diff-status").textContent = hasChanges ? `${fDiffs.length + pDiffs.filter((l) => l.kind !== "ctx").length} change(s)` : "Clean";
+    $("#btn-revert-shot").disabled = !hasChanges || !saved;
+
+    // Fetch real ffprobe QC lazily if not cached
+    const cachedQc = state.qcCache[shot.id];
+    if (!cachedQc && state.inspTab === "qc-diff") {
+      apiJson(`/api/shot-qc?shot_id=${encodeURIComponent(shot.id)}`)
+        .then((qc) => {
+          state.qcCache[shot.id] = qc;
+          if (state.selectedShotId === shot.id && state.inspTab === "qc-diff") {
+            renderShotQcGrid(shot, meta, qc);
+          }
+        })
+        .catch(() => {});
+    }
+    renderShotQcGrid(shot, meta, cachedQc || null);
+
+    // Render field diffs
+    const fList = $("#insp-field-diffs");
+    fList.innerHTML = "";
+    for (const d of fDiffs) {
+      const row = document.createElement("div");
+      row.className = "field-diff-row";
+      row.innerHTML = `<span class="field-diff-key">${escapeHtml(d.key)}</span><span><span class="field-diff-old">${escapeHtml(d.oldVal)}</span> → <span class="field-diff-new">${escapeHtml(d.newVal)}</span></span>`;
+      fList.appendChild(row);
+    }
+
+    // Render prompt diff
+    const pView = $("#insp-prompt-diff");
+    pView.innerHTML = "";
+    if (!hasChanges) {
+      pView.innerHTML = `<div class="diff-clean-msg">✓ Matches last saved manifest.json</div>`;
+    } else if (!pDiffs.length) {
+      pView.innerHTML = `<div class="diff-clean-msg" style="color:#94a3b8;">Prompt text unchanged (metadata fields edited above)</div>`;
+    } else {
+      for (const ln of pDiffs.slice(0, 60)) {
+        const div = document.createElement("div");
+        div.className = `diff-line ${ln.kind}`;
+        div.textContent = ln.text;
+        pView.appendChild(div);
+      }
+    }
+  }
+
+  function renderShotQcGrid(shot, meta, qc) {
+    const grid = $("#qc-metrics-grid");
+    if (!grid) return;
+    const defaults = (state.manifest && state.manifest.defaults) || {};
+    const resStr = qc ? `${qc.width}×${qc.height}` : (defaults.output_size || "1344x768");
+    const fpsStr = qc ? `${qc.fps}fps` : `${state.fps}fps`;
+    const durExp = Number(shot.duration_sec || 0);
+    const durAct = qc && qc.actual_duration_sec != null ? qc.actual_duration_sec : null;
+    const durDrift = durAct != null ? Math.abs(durAct - durExp) : 0;
+    const durOk = durAct == null || durDrift <= 0.6;
+
+    const audioStr = qc
+      ? (qc.has_audio ? `${Math.round((qc.sample_rate || 48000) / 1000)}kHz ${qc.channels === 1 ? "Mono" : "Stereo"}` : "No Audio Stream")
+      : (shot.category === "title_card" ? "Silent / Title" : "48kHz Stereo");
+
+    const statusStr = meta.staged ? "STAGED MP4" : meta.rendered ? "RAW MP4" : "UNRENDERED";
+    const sizeSub = qc && qc.file_size_mb ? `${qc.file_size_mb} MB · ${qc.video_codec || "h264"}` : (meta.rendered ? "Click to probe" : "Awaiting render");
+
+    const promptStr = shot.prompt || "";
+    const words = promptStr.trim() ? promptStr.trim().split(/\s+/).length : 0;
+    const cuts = (promptStr.match(/\[Shot\s+\d+\]/gi) || []).length || 1;
+    const ceil = SHOT_CEILING[shot.duration_sec] || 4;
+    const budgetOk = cuts <= ceil;
+
+    const allPass = meta.rendered && durOk && budgetOk;
+    const pill = $("#qc-pass-pill");
+    pill.textContent = allPass ? "QC PASS" : (!meta.rendered ? "PENDING" : "CHECK");
+    pill.className = `status-pill ${allPass ? "rendered" : "pending"}`;
+    $("#insp-qc-summary-chip").textContent = `${resStr} · ${durExp}s · ${allPass ? "PASS" : "CHECK"}`;
+
+    grid.innerHTML = `
+      <div class="qc-stat">
+        <span class="qc-stat-label">Resolution</span>
+        <span class="qc-stat-val">${escapeHtml(resStr)}</span>
+        <span class="qc-stat-sub">${escapeHtml(fpsStr)} · ${escapeHtml(defaults.aspect_ratio || "16:9")}</span>
+      </div>
+      <div class="qc-stat">
+        <span class="qc-stat-label">Duration</span>
+        <span class="qc-stat-val ${durOk ? "ok" : "warn"}">${durAct != null ? `${durAct.toFixed(2)}s` : `${durExp.toFixed(1)}s`}</span>
+        <span class="qc-stat-sub">Target ${durExp}s ${durAct != null ? (durOk ? "· Sync OK" : `· Δ${durDrift.toFixed(1)}s`) : ""}</span>
+      </div>
+      <div class="qc-stat">
+        <span class="qc-stat-label">Audio Track</span>
+        <span class="qc-stat-val">${escapeHtml(audioStr)}</span>
+        <span class="qc-stat-sub">${(meta.cues || []).length} dialogue/title cue(s)</span>
+      </div>
+      <div class="qc-stat">
+        <span class="qc-stat-label">Clip Status</span>
+        <span class="qc-stat-val ${meta.rendered ? "ok" : "warn"}">${escapeHtml(statusStr)}</span>
+        <span class="qc-stat-sub">${escapeHtml(sizeSub)}</span>
+      </div>
+      <div class="qc-stat">
+        <span class="qc-stat-label">H3 Cut Budget</span>
+        <span class="qc-stat-val ${budgetOk ? "ok" : "warn"}">${cuts} / ${ceil} cuts</span>
+        <span class="qc-stat-sub">${words} words · ${budgetOk ? "Compliant" : "Over ceiling"}</span>
+      </div>
+      <div class="qc-stat">
+        <span class="qc-stat-label">Render Mode</span>
+        <span class="qc-stat-val">${escapeHtml(shot.mode || "i2va")}</span>
+        <span class="qc-stat-sub">Act ${shot.act || 1} · ${escapeHtml(shot.category || "cinematic")}</span>
+      </div>
+    `;
+  }
+
+  function revertSelectedShot() {
+    const saved = getSavedShotById(state.selectedShotId);
+    const shots = getShots();
+    const idx = shots.findIndex((s) => s.id === state.selectedShotId);
+    if (!saved || idx < 0) return;
+    shots[idx] = JSON.parse(JSON.stringify(saved));
+    renderAll();
+    toast(`Reverted ${saved.id} to last saved manifest`, "info", 2400);
+  }
+
+  /* ==================== V0.6: ANGLES 2.0 3D CAMERA GIZMO ==================== */
+  function buildAngleReprojectionPrompt({ azimuth, elevation, zoom }) {
+    const az = Math.round(azimuth);
+    const el = Math.round(elevation);
+    const zm = Number(zoom).toFixed(1);
+
+    let azDesc = "centered front-facing 0°";
+    if (Math.abs(az) >= 170) azDesc = "180° reverse rear orbit";
+    else if (az > 5) azDesc = `+${az}° orbit right`;
+    else if (az < -5) azDesc = `${az}° orbit left`;
+
+    let elDesc = "eye-level neutral elevation";
+    if (el >= 55) elDesc = `+${el}° high overhead bird's-eye angle`;
+    else if (el >= 18) elDesc = `+${el}° high three-quarter elevation`;
+    else if (el >= 6) elDesc = `+${el}° slightly elevated angle`;
+    else if (el <= -10) elDesc = `${el}° dramatic low hero worm's-eye angle`;
+    else if (el <= -3) elDesc = `${el}° subtle low-angle tilt`;
+
+    let zmDesc = `${zm}x medium framing`;
+    const zf = Number(zoom);
+    if (zf <= 0.75) zmDesc = `${zm}x ultra-wide establishing`;
+    else if (zf <= 1.15) zmDesc = `${zm}x medium wide`;
+    else if (zf <= 1.75) zmDesc = `${zm}x medium close-up`;
+    else if (zf <= 2.45) zmDesc = `${zm}x tight close-up`;
+    else zmDesc = `${zm}x telephoto macro close-up`;
+
+    return `Camera rotated ${azDesc}, ${elDesc}, ${zmDesc}, preserving subject identity and lighting.`;
+  }
+
+  function createAngles3DGizmo(opts) {
+    const {
+      canvas,
+      readoutEl,
+      promptEl,
+      azInput,
+      elInput,
+      zoomInput,
+      azValEl,
+      elValEl,
+      zoomValEl,
+      snapsContainer,
+      initial,
+      onChange,
+    } = opts;
+
+    const model = {
+      azimuth: initial.azimuth ?? 0,
+      elevation: initial.elevation ?? 10,
+      zoom: initial.zoom ?? 1.0,
+    };
+
+    const ctx = canvas.getContext("2d");
+
+    // 3D helper: rotate point into viewer isometric perspective & project
+    function project3D(p, w, h) {
+      const yaw = (-26 * Math.PI) / 180;
+      const pitch = (25 * Math.PI) / 180;
+      const cy = Math.cos(yaw), sy = Math.sin(yaw);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+
+      // Rotate around Y (yaw)
+      const x1 = p.x * cy - p.z * sy;
+      const z1 = p.x * sy + p.z * cy;
+      const y1 = p.y;
+
+      // Rotate around X (pitch)
+      const y2 = y1 * cp - z1 * sp;
+      const z2 = y1 * sp + z1 * cp;
+      const x2 = x1;
+
+      const camDist = 6.6;
+      const fovScale = Math.min(w, h) * 1.15;
+      const denom = Math.max(1.2, camDist - z2);
+      return {
+        x: w * 0.5 + (x2 * fovScale) / denom,
+        y: h * 0.58 - (y2 * fovScale) / denom,
+        z: z2,
+      };
+    }
+
+    function drawSegment3D(a, b, w, h, stroke, width = 1, dash = []) {
+      const pa = project3D(a, w, h);
+      const pb = project3D(b, w, h);
+      ctx.save();
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      ctx.setLineDash(dash);
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function render() {
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(180, Math.round(rect.width || 340));
+      const h = Math.max(120, Math.round(rect.height || 180));
+      const dpr = window.devicePixelRatio || 1;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+
+      // 1. Wireframe ground grid (y = -0.35)
+      const gy = -0.35;
+      for (let g = -2; g <= 2; g += 0.5) {
+        const isAxis = Math.abs(g) < 0.01;
+        const col = isAxis ? "rgba(56, 189, 248, 0.22)" : "rgba(148, 163, 184, 0.11)";
+        drawSegment3D({ x: g, y: gy, z: -2 }, { x: g, y: gy, z: 2 }, w, h, col, isAxis ? 1.1 : 0.75);
+        drawSegment3D({ x: -2, y: gy, z: g }, { x: 2, y: gy, z: g }, w, h, col, isAxis ? 1.1 : 0.75);
+      }
+
+      // Cardinal markers (F = +Z, B = -Z, R = +X, L = -X)
+      const cardinals = [
+        { label: "FRONT", p: { x: 0, y: gy, z: 2.38 }, color: "#38bdf8" },
+        { label: "BACK",  p: { x: 0, y: gy, z: -2.38 }, color: "#64748b" },
+        { label: "R",     p: { x: 2.32, y: gy, z: 0 }, color: "#64748b" },
+        { label: "L",     p: { x: -2.32, y: gy, z: 0 }, color: "#64748b" },
+      ];
+      ctx.font = "600 9px 'JetBrains Mono', monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const c of cardinals) {
+        const pt = project3D(c.p, w, h);
+        ctx.fillStyle = c.color;
+        ctx.fillText(c.label, pt.x, pt.y);
+      }
+
+      // 2. Orbital camera ring (radius scaled by zoom)
+      const orbitR = 2.18 - (clamp(model.zoom, 0.5, 3.0) - 0.5) * 0.34;
+      const azRad = (model.azimuth * Math.PI) / 180;
+      const elRad = (model.elevation * Math.PI) / 180;
+      const target = { x: 0, y: 0.32, z: 0 };
+
+      // Ground orbital reference circle
+      ctx.beginPath();
+      for (let i = 0; i <= 64; i++) {
+        const a = (i / 64) * Math.PI * 2;
+        const pt = project3D({ x: Math.sin(a) * orbitR, y: gy, z: Math.cos(a) * orbitR }, w, h);
+        if (i === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.3)";
+      ctx.lineWidth = 1.1;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Elevation meridian arc at current azimuth
+      ctx.beginPath();
+      for (let deg = -45; deg <= 80; deg += 4) {
+        const rEl = (deg * Math.PI) / 180;
+        const horiz = Math.cos(rEl) * orbitR;
+        const px = target.x + Math.sin(azRad) * horiz;
+        const py = target.y + Math.sin(rEl) * orbitR;
+        const pz = target.z + Math.cos(azRad) * horiz;
+        const pt = project3D({ x: px, y: py, z: pz }, w, h);
+        if (deg === -45) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      }
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.52)";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      // 3. Centered Subject Prism / Cinematic Silhouette
+      const drawWireBox = (cx, cy, cz, sx, sy, sz, stroke, fill) => {
+        const hx = sx / 2, hy = sy / 2, hz = sz / 2;
+        const verts = [
+          { x: cx - hx, y: cy - hy, z: cz - hz },
+          { x: cx + hx, y: cy - hy, z: cz - hz },
+          { x: cx + hx, y: cy + hy, z: cz - hz },
+          { x: cx - hx, y: cy + hy, z: cz - hz },
+          { x: cx - hx, y: cy - hy, z: cz + hz },
+          { x: cx + hx, y: cy - hy, z: cz + hz },
+          { x: cx + hx, y: cy + hy, z: cz + hz },
+          { x: cx - hx, y: cy + hy, z: cz + hz },
+        ].map((v) => project3D(v, w, h));
+        const faces = [
+          [0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [2, 3, 7, 6], [1, 2, 6, 5], [0, 3, 7, 4],
+        ];
+        faces.sort((fa, fb) => {
+          const za = (verts[fa[0]].z + verts[fa[1]].z + verts[fa[2]].z + verts[fa[3]].z) / 4;
+          const zb = (verts[fb[0]].z + verts[fb[1]].z + verts[fb[2]].z + verts[fb[3]].z) / 4;
+          return za - zb;
+        });
+        for (const f of faces) {
+          ctx.beginPath();
+          ctx.moveTo(verts[f[0]].x, verts[f[0]].y);
+          for (let k = 1; k < 4; k++) ctx.lineTo(verts[f[k]].x, verts[f[k]].y);
+          ctx.closePath();
+          ctx.fillStyle = fill;
+          ctx.fill();
+          ctx.strokeStyle = stroke;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+      };
+
+      // Subject pedestal, torso prism, head prism
+      drawWireBox(0, gy + 0.08, 0, 0.72, 0.16, 0.72, "rgba(148, 163, 184, 0.45)", "rgba(30, 41, 59, 0.55)");
+      drawWireBox(0, 0.15, 0, 0.44, 0.62, 0.28, "rgba(245, 158, 11, 0.72)", "rgba(245, 158, 11, 0.14)");
+      drawWireBox(0, 0.63, 0, 0.24, 0.24, 0.24, "rgba(251, 191, 36, 0.88)", "rgba(245, 158, 11, 0.22)");
+      // Subject front-gaze indicator chevron (+Z)
+      drawSegment3D({ x: 0, y: 0.63, z: 0.12 }, { x: 0, y: 0.63, z: 0.45 }, w, h, "#10b981", 1.8);
+
+      // 4. Virtual Camera Position & LookAt Basis
+      const horizR = Math.cos(elRad) * orbitR;
+      const camPos = {
+        x: target.x + Math.sin(azRad) * horizR,
+        y: target.y + Math.sin(elRad) * orbitR,
+        z: target.z + Math.cos(azRad) * horizR,
+      };
+
+      const sub = (a, b) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+      const norm = (v) => {
+        const l = Math.hypot(v.x, v.y, v.z) || 1;
+        return { x: v.x / l, y: v.y / l, z: v.z / l };
+      };
+      const cross = (a, b) => ({
+        x: a.y * b.z - a.z * b.y,
+        y: a.z * b.x - a.x * b.z,
+        z: a.x * b.y - a.y * b.x,
+      });
+      const addScaled = (base, dir, s) => ({ x: base.x + dir.x * s, y: base.y + dir.y * s, z: base.z + dir.z * s });
+
+      const fwd = norm(sub(target, camPos));
+      const worldUp = Math.abs(fwd.y) > 0.96 ? { x: 0, y: 0, z: -1 } : { x: 0, y: 1, z: 0 };
+      const right = norm(cross(fwd, worldUp));
+      const up = norm(cross(right, fwd));
+
+      // Drop line from camera to ground plane
+      drawSegment3D(camPos, { x: camPos.x, y: gy, z: camPos.z }, w, h, "rgba(56, 189, 248, 0.28)", 1, [3, 3]);
+
+      // Frustum Cone (narrows with zoom!)
+      const nearD = 0.22;
+      const farD = clamp(orbitR * 0.72, 0.72, 1.35);
+      const halfHNear = 0.08;
+      const halfWNear = 0.13;
+      const fovFactor = 0.56 / clamp(model.zoom, 0.5, 3.0);
+      const halfHFar = clamp(farD * fovFactor * 0.62, 0.14, 0.68);
+      const halfWFar = halfHFar * (16 / 9);
+
+      const makeQuad = (dist, hw, hh) => {
+        const c = addScaled(camPos, fwd, dist);
+        return [
+          addScaled(addScaled(c, right, -hw), up, hh),
+          addScaled(addScaled(c, right, hw), up, hh),
+          addScaled(addScaled(c, right, hw), up, -hh),
+          addScaled(addScaled(c, right, -hw), up, -hh),
+        ].map((p) => project3D(p, w, h));
+      };
+
+      const nearQ = makeQuad(nearD, halfWNear, halfHNear);
+      const farQ = makeQuad(farD, halfWFar, halfHFar);
+
+      // Fill translucent frustum sides
+      for (let i = 0; i < 4; i++) {
+        const j = (i + 1) % 4;
+        ctx.beginPath();
+        ctx.moveTo(nearQ[i].x, nearQ[i].y);
+        ctx.lineTo(nearQ[j].x, nearQ[j].y);
+        ctx.lineTo(farQ[j].x, farQ[j].y);
+        ctx.lineTo(farQ[i].x, farQ[i].y);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(56, 189, 248, 0.11)";
+        ctx.fill();
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.68)";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+
+      // Far framing rectangle (bright cyan)
+      ctx.beginPath();
+      ctx.moveTo(farQ[0].x, farQ[0].y);
+      for (let i = 1; i < 4; i++) ctx.lineTo(farQ[i].x, farQ[i].y);
+      ctx.closePath();
+      ctx.fillStyle = "rgba(56, 189, 248, 0.08)";
+      ctx.fill();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+
+      // Optical center ray
+      drawSegment3D(camPos, target, w, h, "rgba(186, 230, 253, 0.45)", 1, [2, 3]);
+
+      // Camera body marker node
+      const pCam = project3D(camPos, w, h);
+      ctx.beginPath();
+      ctx.arc(pCam.x, pCam.y, 7.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#0b0d11";
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#38bdf8";
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(pCam.x, pCam.y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = "#e0f2fe";
+      ctx.fill();
+
+      // Top-left live HUD stamp on canvas
+      const azS = model.azimuth >= 0 ? `+${Math.round(model.azimuth)}°` : `${Math.round(model.azimuth)}°`;
+      const elS = model.elevation >= 0 ? `+${Math.round(model.elevation)}°` : `${Math.round(model.elevation)}°`;
+      const zmS = `${Number(model.zoom).toFixed(1)}×`;
+      ctx.fillStyle = "rgba(9, 12, 18, 0.78)";
+      ctx.fillRect(8, 8, 162, 20);
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(8, 8, 162, 20);
+      ctx.fillStyle = "#bae6fd";
+      ctx.font = "600 9.5px 'JetBrains Mono', monospace";
+      ctx.textAlign = "left";
+      ctx.fillText(`AZ ${azS}  EL ${elS}  ${zmS}`, 14, 18.5);
+
+      ctx.restore();
+    }
+
+    function syncUI(notify = true) {
+      const az = Math.round(model.azimuth);
+      const el = Math.round(model.elevation);
+      const zm = Number(Number(model.zoom).toFixed(1));
+      const azS = az >= 0 ? `+${az}°` : `${az}°`;
+      const elS = el >= 0 ? `+${el}°` : `${el}°`;
+      const zmS = `${zm.toFixed(1)}×`;
+
+      if (readoutEl) readoutEl.textContent = `${azS} · ${elS} · ${zmS}`;
+      if (azInput) azInput.value = String(az);
+      if (elInput) elInput.value = String(el);
+      if (zoomInput) zoomInput.value = String(zm);
+      if (azValEl) azValEl.textContent = azS;
+      if (elValEl) elValEl.textContent = elS;
+      if (zoomValEl) zoomValEl.textContent = zmS;
+      if (promptEl) promptEl.textContent = buildAngleReprojectionPrompt(model);
+
+      if (snapsContainer) {
+        snapsContainer.querySelectorAll(".angle-snap-btn").forEach((btn) => {
+          const match =
+            Math.abs(Number(btn.dataset.az) - az) <= 2 &&
+            Math.abs(Number(btn.dataset.el) - el) <= 2 &&
+            Math.abs(Number(btn.dataset.zoom) - zm) <= 0.11;
+          btn.classList.toggle("active", match);
+        });
+      }
+
+      render();
+      if (notify && typeof onChange === "function") {
+        onChange({ azimuth: az, elevation: el, zoom: zm, prompt: buildAngleReprojectionPrompt(model) });
+      }
+    }
+
+    // Pointer drag orbit & wheel zoom
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+    canvas.addEventListener("pointerdown", (e) => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      let nextAz = model.azimuth + dx * 0.9;
+      if (nextAz > 180) nextAz -= 360;
+      if (nextAz < -180) nextAz += 360;
+      model.azimuth = clamp(Math.round(nextAz), -180, 180);
+      model.elevation = clamp(Math.round(model.elevation - dy * 0.65), -45, 80);
+      syncUI(true);
+    });
+    const endDrag = () => { dragging = false; };
+    canvas.addEventListener("pointerup", endDrag);
+    canvas.addEventListener("pointercancel", endDrag);
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      const delta = e.deltaY > 0 ? -0.1 : 0.1;
+      model.zoom = clamp(Number((model.zoom + delta).toFixed(1)), 0.5, 3.0);
+      syncUI(true);
+    }, { passive: false });
+
+    if (azInput) azInput.addEventListener("input", () => { model.azimuth = Number(azInput.value); syncUI(true); });
+    if (elInput) elInput.addEventListener("input", () => { model.elevation = Number(elInput.value); syncUI(true); });
+    if (zoomInput) zoomInput.addEventListener("input", () => { model.zoom = Number(zoomInput.value); syncUI(true); });
+
+    if (snapsContainer) {
+      snapsContainer.querySelectorAll(".angle-snap-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          model.azimuth = Number(btn.dataset.az);
+          model.elevation = Number(btn.dataset.el);
+          model.zoom = Number(btn.dataset.zoom);
+          syncUI(true);
+        });
+      });
+    }
+
+    syncUI(false);
+
+    return {
+      getValues: () => ({
+        azimuth: Math.round(model.azimuth),
+        elevation: Math.round(model.elevation),
+        zoom: Number(Number(model.zoom).toFixed(1)),
+        prompt: buildAngleReprojectionPrompt(model),
+      }),
+      setValues: (vals, notify = true) => {
+        if (vals.azimuth !== undefined) model.azimuth = clamp(Number(vals.azimuth), -180, 180);
+        if (vals.elevation !== undefined) model.elevation = clamp(Number(vals.elevation), -45, 80);
+        if (vals.zoom !== undefined) model.zoom = clamp(Number(vals.zoom), 0.5, 3.0);
+        syncUI(notify);
+      },
+      render,
+    };
+  }
+
+  function initAnglesGizmos() {
+    sbAngleGizmo = createAngles3DGizmo({
+      canvas: $("#sb-angles-canvas"),
+      readoutEl: $("#sb-angle-readout"),
+      promptEl: $("#sb-angle-prompt"),
+      azInput: $("#sb-angle-az"),
+      elInput: $("#sb-angle-el"),
+      zoomInput: $("#sb-angle-zoom"),
+      azValEl: $("#sb-angle-az-val"),
+      elValEl: $("#sb-angle-el-val"),
+      zoomValEl: $("#sb-angle-zoom-val"),
+      snapsContainer: $("#sb-angle-snaps"),
+      initial: state.sbAngle,
+      onChange: (vals) => {
+        state.sbAngle = { azimuth: vals.azimuth, elevation: vals.elevation, zoom: vals.zoom };
+      },
+    });
+
+    erAngleGizmo = createAngles3DGizmo({
+      canvas: $("#er-angles-canvas"),
+      readoutEl: $("#er-angle-readout"),
+      promptEl: $("#er-angle-prompt"),
+      azInput: $("#er-angle-az"),
+      elInput: $("#er-angle-el"),
+      zoomInput: $("#er-angle-zoom"),
+      azValEl: $("#er-angle-az-val"),
+      elValEl: $("#er-angle-el-val"),
+      zoomValEl: $("#er-angle-zoom-val"),
+      snapsContainer: $("#er-angle-snaps"),
+      initial: state.erAngle,
+      onChange: (vals) => {
+        state.erAngle.azimuth = vals.azimuth;
+        state.erAngle.elevation = vals.elevation;
+        state.erAngle.zoom = vals.zoom;
+      },
+    });
+
+    $("#btn-sb-apply-angle").addEventListener("click", () => {
+      const vals = sbAngleGizmo.getValues();
+      const shot = getShotById(state.selectedShotId);
+      const meta = getShotMeta(state.selectedShotId);
+      if (!shot || !meta) return;
+      const st = {
+        ...(meta.studio || {}),
+        angle: { azimuth: vals.azimuth, elevation: vals.elevation, zoom: vals.zoom },
+        notes: `${vals.azimuth >= 0 ? "+" : ""}${vals.azimuth}° AZ · ${vals.elevation >= 0 ? "+" : ""}${vals.elevation}° EL · ${vals.zoom.toFixed(1)}×`,
+      };
+      updateSelectedShotStudio(st);
+      toast(`Applied Angles 2.0 (${st.notes}) to ${shot.id}`, "ok", 2800);
+    });
+
+    $("#btn-sb-add-angle-layer").addEventListener("click", async () => {
+      const vals = sbAngleGizmo.getValues();
+      const shot = getShotById(state.selectedShotId);
+      if (!shot) return;
+      await mutateErLayer({
+        action: "add",
+        shot_id: shot.id,
+        op: "change_angle",
+        backend: "api",
+        prompt: vals.prompt,
+        params: { azimuth: vals.azimuth, elevation: vals.elevation, zoom: vals.zoom },
+      });
+      toast(`Added change_angle V2V layer on ${shot.id}`, "ok", 3000);
+    });
+
+    $("#btn-er-toggle-angles").addEventListener("click", () => toggleErAnglesDrawer(!state.erAngle.open));
+    $("#btn-er-close-angles").addEventListener("click", () => toggleErAnglesDrawer(false));
+
+    $("#btn-er-apply-angle-layer").addEventListener("click", async () => {
+      const active = getErShot();
+      if (!active) return;
+      const vals = erAngleGizmo.getValues();
+      const existing = (active.layers || []).find((l) => l.op === "change_angle");
+      if (existing) {
+        await mutateErLayer({
+          action: "update",
+          shot_id: active.id,
+          layer_id: existing.layer_id,
+          prompt: vals.prompt,
+          params: { ...(existing.params || {}), azimuth: vals.azimuth, elevation: vals.elevation, zoom: vals.zoom },
+        });
+        toast(`Updated ${existing.layer_id} (change_angle) on ${active.id}`, "ok", 2600);
+      } else {
+        await mutateErLayer({
+          action: "add",
+          shot_id: active.id,
+          op: "change_angle",
+          backend: "api",
+          prompt: vals.prompt,
+          params: { azimuth: vals.azimuth, elevation: vals.elevation, zoom: vals.zoom },
+        });
+        toast(`Added change_angle layer on ${active.id}`, "ok", 2600);
+      }
+    });
+  }
+
+  function toggleErAnglesDrawer(open) {
+    state.erAngle.open = open;
+    $("#er-angles-drawer").classList.toggle("hidden", !open);
+    $("#btn-er-toggle-angles").classList.toggle("active", open);
+    if (open && erAngleGizmo) {
+      requestAnimationFrame(() => erAngleGizmo.render());
+    }
+  }
+
+  /* ==================== V0.6: DRAW-TO-EDIT MASK & SAM2 CANVAS ==================== */
+  function setErViewMode(mode) {
+    state.erViewMode = mode;
+    $$("#er-view-mode .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.mode === mode));
+    applyErViewMode();
+  }
+
+  function getActiveMaskData() {
+    const active = getErShot();
+    const sid = active ? active.id : "_default";
+    if (!state.erMask.byShot[sid]) {
+      state.erMask.byShot[sid] = {
+        strokes: [],   // [{ radiusNorm, points: [{nx, ny}] }]
+        posPoints: [], // [{ nx, ny }]
+        negPoints: [], // [{ nx, ny }]
+        history: [],   // ["stroke" | "pos" | "neg"]
+      };
+    }
+    return state.erMask.byShot[sid];
+  }
+
+  function syncMaskCanvasSize() {
+    const canvas = $("#er-mask-canvas");
+    const stage = $("#er-compare-stage");
+    if (!canvas || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+    const dpr = window.devicePixelRatio || 1;
+    const targetW = Math.round(rect.width * dpr);
+    const targetH = Math.round(rect.height * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    redrawMaskCanvas();
+  }
+
+  function redrawMaskCanvas() {
+    const canvas = $("#er-mask-canvas");
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = rect.width || 1;
+    const h = rect.height || 1;
+    const dpr = window.devicePixelRatio || 1;
+    const ctx = canvas.getContext("2d");
+    const data = getActiveMaskData();
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    // 1. Draw translucent crimson/cyan freehand brush strokes
+    for (const st of data.strokes) {
+      if (!st.points || !st.points.length) continue;
+      const lineW = Math.max(4, st.radiusPx || state.erMask.radius);
+      // Outer soft cyan edge halo
+      ctx.beginPath();
+      st.points.forEach((p, idx) => {
+        const px = p.nx * w;
+        const py = p.ny * h;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      if (st.points.length === 1) {
+        ctx.lineTo(st.points[0].nx * w + 0.5, st.points[0].ny * h + 0.5);
+      }
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.42)";
+      ctx.lineWidth = lineW + 4;
+      ctx.stroke();
+
+      // Main crimson translucent mask stroke
+      ctx.strokeStyle = "rgba(244, 63, 94, 0.52)";
+      ctx.lineWidth = lineW;
+      ctx.stroke();
+    }
+
+    // 2. Draw SAM2 points (emerald + include, rose - exclude)
+    const drawSamPoint = (pt, kind, idx) => {
+      const x = pt.nx * w;
+      const y = pt.ny * h;
+      const isPos = kind === "pos";
+      const fill = isPos ? "#10b981" : "#f43f5e";
+      const glow = isPos ? "rgba(16, 185, 129, 0.42)" : "rgba(244, 63, 94, 0.45)";
+
+      ctx.beginPath();
+      ctx.arc(x, y, 14, 0, Math.PI * 2);
+      ctx.fillStyle = glow;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(x, y, 9.5, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#0b0d11";
+      ctx.stroke();
+
+      // Crisp + or - icon
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x - 4.5, y);
+      ctx.lineTo(x + 4.5, y);
+      if (isPos) {
+        ctx.moveTo(x, y - 4.5);
+        ctx.lineTo(x, y + 4.5);
+      }
+      ctx.stroke();
+
+      // Small tag pill
+      const tag = `${isPos ? "P" : "N"}${idx + 1}`;
+      ctx.font = "700 9.5px 'JetBrains Mono', monospace";
+      const tw = ctx.measureText(tag).width + 8;
+      ctx.fillStyle = "rgba(9, 11, 16, 0.86)";
+      ctx.fillRect(x + 11, y - 9, tw, 16);
+      ctx.strokeStyle = fill;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x + 11, y - 9, tw, 16);
+      ctx.fillStyle = isPos ? "#a7f3d0" : "#fecdd3";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(tag, x + 15, y - 0.5);
+    };
+
+    data.posPoints.forEach((pt, idx) => drawSamPoint(pt, "pos", idx));
+    data.negPoints.forEach((pt, idx) => drawSamPoint(pt, "neg", idx));
+
+    ctx.restore();
+
+    const badge = $("#er-mask-badge");
+    if (badge) {
+      badge.textContent = `DRAW-TO-EDIT MASK · ${data.strokes.length} STROKE${data.strokes.length === 1 ? "" : "S"} · ${data.posPoints.length}+ / ${data.negPoints.length}− SAM2 PTS`;
+    }
+  }
+
+  function exportMaskPngAndPoints() {
+    const data = getActiveMaskData();
+    const src = (state.v2v && state.v2v.source) || {};
+    const width = Number(src.width) || 1344;
+    const height = Number(src.height) || 768;
+
+    const off = document.createElement("canvas");
+    off.width = width;
+    off.height = height;
+    const ctx = off.getContext("2d");
+    ctx.fillStyle = "#000000";
+    ctx.fillRect(0, 0, width, height);
+
+    const stageRect = $("#er-mask-canvas").getBoundingClientRect();
+    const scaleX = width / Math.max(1, stageRect.width || width);
+
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.strokeStyle = "#ffffff";
+    for (const st of data.strokes) {
+      if (!st.points || !st.points.length) continue;
+      ctx.beginPath();
+      st.points.forEach((p, idx) => {
+        const px = p.nx * width;
+        const py = p.ny * height;
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      if (st.points.length === 1) {
+        ctx.lineTo(st.points[0].nx * width + 1, st.points[0].ny * height + 1);
+      }
+      ctx.lineWidth = Math.max(8, (st.radiusPx || state.erMask.radius) * scaleX);
+      ctx.stroke();
+    }
+
+    // If user clicked SAM2 positive points without brush strokes, also stamp clean seed circles
+    if (!data.strokes.length && data.posPoints.length) {
+      ctx.fillStyle = "#ffffff";
+      for (const pt of data.posPoints) {
+        ctx.beginPath();
+        ctx.arc(pt.nx * width, pt.ny * height, 28, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    const posPts = data.posPoints.map((p) => ({ x: Math.round(p.nx * width), y: Math.round(p.ny * height) }));
+    const negPts = data.negPoints.map((p) => ({ x: Math.round(p.nx * width), y: Math.round(p.ny * height) }));
+
+    return {
+      width,
+      height,
+      mask_png_b64: off.toDataURL("image/png"),
+      positive_points: posPts,
+      negative_points: negPts,
+    };
+  }
+
+  function bindMaskCanvasEvents() {
+    const canvas = $("#er-mask-canvas");
+    if (!canvas) return;
+
+    let drawingStroke = null;
+
+    const getNormCoords = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      return {
+        nx: clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1),
+        ny: clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1),
+      };
+    };
+
+    canvas.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (state.erViewMode !== "mask") return;
+      const data = getActiveMaskData();
+      data.negPoints.push(getNormCoords(e));
+      data.history.push("neg");
+      redrawMaskCanvas();
+    });
+
+    canvas.addEventListener("pointerdown", (e) => {
+      if (state.erViewMode !== "mask") return;
+      if (e.button === 2) return; // handled by contextmenu for SAM2 negative point
+      e.preventDefault();
+      const pt = getNormCoords(e);
+      const data = getActiveMaskData();
+
+      if (state.erMask.tool === "brush") {
+        drawingStroke = { radiusPx: state.erMask.radius, points: [pt] };
+        data.strokes.push(drawingStroke);
+        data.history.push("stroke");
+        canvas.setPointerCapture(e.pointerId);
+        redrawMaskCanvas();
+      } else if (state.erMask.tool === "pos") {
+        data.posPoints.push(pt);
+        data.history.push("pos");
+        redrawMaskCanvas();
+      } else if (state.erMask.tool === "neg") {
+        data.negPoints.push(pt);
+        data.history.push("neg");
+        redrawMaskCanvas();
+      }
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (!drawingStroke) return;
+      drawingStroke.points.push(getNormCoords(e));
+      redrawMaskCanvas();
+    });
+
+    const stopStroke = () => { drawingStroke = null; };
+    canvas.addEventListener("pointerup", stopStroke);
+    canvas.addEventListener("pointercancel", stopStroke);
+
+    $$("#er-mask-tool-toggle .mask-tool-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.erMask.tool = btn.dataset.tool;
+        $$("#er-mask-tool-toggle .mask-tool-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        $("#er-mask-radius-wrap").classList.toggle("dimmed", state.erMask.tool !== "brush");
+      });
+    });
+
+    $("#er-mask-radius").addEventListener("input", (e) => {
+      state.erMask.radius = Number(e.target.value) || 32;
+      $("#er-mask-radius-val").textContent = `${state.erMask.radius}px`;
+    });
+
+    $("#btn-mask-undo").addEventListener("click", () => {
+      const data = getActiveMaskData();
+      const last = data.history.pop();
+      if (last === "stroke") data.strokes.pop();
+      else if (last === "pos") data.posPoints.pop();
+      else if (last === "neg") data.negPoints.pop();
+      redrawMaskCanvas();
+    });
+
+    $("#btn-mask-clear").addEventListener("click", () => {
+      const data = getActiveMaskData();
+      data.strokes = [];
+      data.posPoints = [];
+      data.negPoints = [];
+      data.history = [];
+      redrawMaskCanvas();
+    });
+
+    $("#btn-mask-apply").addEventListener("click", async () => {
+      const active = getErShot();
+      if (!active) return;
+      const data = getActiveMaskData();
+      if (!data.strokes.length && !data.posPoints.length && !data.negPoints.length) {
+        toast("Paint a mask stroke or place SAM2 +/- points first.", "warn");
+        return;
+      }
+      const btn = $("#btn-mask-apply");
+      btn.disabled = true;
+      btn.textContent = "Saving Mask...";
+      try {
+        const exported = exportMaskPngAndPoints();
+        const res = await apiJson("/api/editing-room/mask", {
+          method: "POST",
+          body: JSON.stringify({
+            shot_id: active.id,
+            ...exported,
+            prompt: `Remove masked target cleanly using SAM2 (${exported.positive_points.length}+ / ${exported.negative_points.length}− pts) + ProPainter temporal fill.`,
+          }),
+        });
+        if (res.v2v_manifest) state.v2v = res.v2v_manifest;
+        renderEditingRoom();
+        $("#er-console-status").textContent = `MASK SAVED (${res.layer_id})`;
+        $("#er-console-out").textContent =
+          `Saved mask PNG + SAM2 JSON for ${active.id} -> attached layer ${res.layer_id} (video_inpaint_remove.json)\n` +
+          `  coordinates_positive: ${JSON.stringify(res.coordinates_positive)}\n` +
+          `  coordinates_negative: ${JSON.stringify(res.coordinates_negative)}`;
+        toast(`Applied Draw-to-Edit mask -> ${res.layer_id} (${res.coordinates_positive.length}+ / ${res.coordinates_negative.length}− pts)`, "ok", 4000);
+      } catch (err) {
+        toast(`Mask apply failed: ${err.message}`, "err");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "Apply to Inpaint Layer";
+      }
+    });
+
+    window.addEventListener("resize", () => {
+      if (state.activeTab === "editing-room" && state.erViewMode === "mask") {
+        syncMaskCanvasSize();
+      }
+      if (sbAngleGizmo && state.activeTab === "storyboard") sbAngleGizmo.render();
+      if (erAngleGizmo && state.activeTab === "editing-room" && state.erAngle.open) erAngleGizmo.render();
+    });
+  }
+
   /* ==================== BOOT ==================== */
   document.addEventListener("DOMContentLoaded", () => {
     bindGlobalEvents();
     bindInspectorInputs();
     bindTimelineScrubbing();
     bindEditingRoomEvents();
+    bindMaskCanvasEvents();
+    initAnglesGizmos();
     loadProject().catch((err) => {
       toast(`Failed to load studio project: ${err.message}`, "err", 6000);
     });

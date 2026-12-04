@@ -10,6 +10,7 @@ open-cinema-skills scripts (`validate_manifest.py`, `render_pipeline.py`,
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 import json
 import mimetypes
@@ -134,6 +135,7 @@ def infer_studio_meta(shot: dict[str, Any]) -> dict[str, Any]:
     """Derive sensible default optics/emotion metadata when not yet saved on a shot."""
     existing = shot.get("studio")
     if isinstance(existing, dict):
+        angle_raw = existing.get("angle") if isinstance(existing.get("angle"), dict) else {}
         return {
             "emotion": existing.get("emotion", "Tension"),
             "intensity": int(existing.get("intensity", 2)),
@@ -142,6 +144,11 @@ def infer_studio_meta(shot: dict[str, Any]) -> dict[str, Any]:
             "camera_move": existing.get("camera_move", "Dolly Push-In"),
             "tempo": existing.get("tempo", "Measured"),
             "notes": existing.get("notes", ""),
+            "angle": {
+                "azimuth": int(angle_raw.get("azimuth", 0)),
+                "elevation": int(angle_raw.get("elevation", 10)),
+                "zoom": float(angle_raw.get("zoom", 1.0)),
+            },
         }
 
     prompt = (shot.get("prompt") or "").lower()
@@ -201,6 +208,7 @@ def infer_studio_meta(shot: dict[str, Any]) -> dict[str, Any]:
         "camera_move": move,
         "tempo": tempo,
         "notes": "",
+        "angle": {"azimuth": 0, "elevation": 10, "zoom": 1.0},
     }
 
 
@@ -271,11 +279,15 @@ class StudioState:
         self.v2v_manifest_path = v2v_manifest_path.resolve() if v2v_manifest_path else None
         self.lock = threading.RLock()
 
-        # Ephemeral thumbnail cache in system temp — never pollutes project folder.
+        # Ephemeral thumbnail & mask caches in system temp — never pollute project folder.
         digest = hashlib.sha256(str(self.manifest_path).encode("utf-8")).hexdigest()[:12]
         self.thumb_cache_dir = Path(tempfile.gettempdir()) / "open_cinema_studio_thumbs" / digest
         self.thumb_cache_dir.mkdir(parents=True, exist_ok=True)
+        self.mask_cache_dir = Path(tempfile.gettempdir()) / "open_cinema_studio_masks" / digest
+        self.mask_cache_dir.mkdir(parents=True, exist_ok=True)
         self.has_ffmpeg = shutil.which("ffmpeg") is not None
+        self.has_ffprobe = shutil.which("ffprobe") is not None
+        self._qc_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
         self.v2v_session: dict[str, Any] = self._init_v2v_session()
 
@@ -703,11 +715,17 @@ class StudioState:
                 if extra_refs:
                     new_shot["reference_images"] = extra_refs
 
+            backend_route = str(payload.get("backend_route") or "cloud").strip().lower()
+            if backend_route not in ("cloud", "local"):
+                backend_route = "cloud"
+
             api_ready = bool(os.environ.get("VIDEO_API_BASE_URL") and os.environ.get("VIDEO_API_KEY"))
             requested_dry = bool(payload.get("dry_run", True))
-            effective_dry_run = requested_dry or (not api_ready)
+            effective_dry_run = requested_dry or (backend_route == "local") or (not api_ready)
             fallback_note = ""
-            if not requested_dry and not api_ready:
+            if backend_route == "local":
+                fallback_note = "Routed to Local GPU (ComfyUI / Unified Memory · $0.00 compute) — validated shot manifest via dry-run."
+            elif not requested_dry and not api_ready:
                 fallback_note = "VIDEO_API_BASE_URL / VIDEO_API_KEY not set — ran safe --dry-run verification."
 
             if kind == "title_card":
@@ -765,6 +783,7 @@ class StudioState:
                 "ok": proc.returncode == 0,
                 "status": "dry_run_ok" if (effective_dry_run and proc.returncode == 0) else ("rendered" if proc.returncode == 0 else "error"),
                 "dry_run": effective_dry_run,
+                "backend_route": backend_route,
                 "note": fallback_note,
                 "shot": new_shot,
                 "insert_after": payload.get("insert_after"),
@@ -828,6 +847,390 @@ class StudioState:
                 summary["missing_count"] = missing
                 summary["size_kb"] = round(out_path.stat().st_size / 1024, 1)
             return summary
+
+    def export_nle_action(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Export the active project manifest to OTIO, FCPXML, FCP7 XML, Kdenlive, or DaVinci Resolve."""
+        with self.lock:
+            fmt = str(payload.get("format") or "otio").strip().lower()
+            valid_formats = ("otio", "fcpxml", "fcp7xml", "kdenlive", "resolve-import")
+            if fmt not in valid_formats:
+                raise ValueError(f"Unsupported NLE export format '{fmt}'. Valid: {', '.join(valid_formats)}")
+
+            if fmt == "otio":
+                res = self.export_otio_action(payload)
+                res["format"] = "otio"
+                return res
+
+            manifest = self.load_manifest()
+            stem = safe_filename(manifest.get("project") or self.manifest_path.stem)
+            shot_count = len(manifest.get("shots") or [])
+
+            def resolve_out(ext: str) -> Path:
+                req_out = str(payload.get("output_path") or "").strip()
+                if req_out:
+                    p = Path(req_out)
+                    return p if p.is_absolute() else (self.manifest_dir / p).resolve()
+                return (self.manifest_dir / f"{stem}{ext}").resolve()
+
+            if fmt in ("fcpxml", "fcp7xml"):
+                ext = ".fcpxml" if fmt == "fcpxml" else ".xml"
+                out_path = resolve_out(ext)
+                cmd = [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "export_otio.py"),
+                    str(self.manifest_path),
+                    "--output",
+                    str(out_path),
+                    "--format",
+                    fmt,
+                ]
+                if payload.get("no_missing_error", True):
+                    cmd.append("--no-missing-error")
+                if payload.get("absolute_paths", False):
+                    cmd.append("--absolute-paths")
+
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                summary: dict[str, Any] = {
+                    "ok": proc.returncode == 0,
+                    "format": fmt,
+                    "output_path": str(out_path),
+                    "filename": out_path.name,
+                    "clip_count": shot_count,
+                    "stdout": proc.stdout.strip(),
+                    "stderr": proc.stderr.strip(),
+                    "returncode": proc.returncode,
+                }
+                if proc.returncode == 0 and out_path.is_file():
+                    summary["size_kb"] = round(out_path.stat().st_size / 1024, 1)
+                return summary
+
+            if fmt == "kdenlive":
+                out_path = resolve_out(".kdenlive")
+                cmd = [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "kdenlive_bridge.py"),
+                    "--manifest",
+                    str(self.manifest_path),
+                    "--output",
+                    str(out_path),
+                ]
+                if payload.get("absolute_paths", False):
+                    cmd.append("--absolute-paths")
+
+                proc = subprocess.run(cmd, capture_output=True, text=True)
+                summary = {
+                    "ok": proc.returncode == 0,
+                    "format": "kdenlive",
+                    "output_path": str(out_path),
+                    "filename": out_path.name,
+                    "clip_count": shot_count,
+                    "stdout": proc.stdout.strip(),
+                    "stderr": proc.stderr.strip(),
+                    "returncode": proc.returncode,
+                }
+                if proc.returncode == 0 and out_path.is_file():
+                    summary["size_kb"] = round(out_path.stat().st_size / 1024, 1)
+                    try:
+                        parsed = json.loads(proc.stdout)
+                        summary["clip_count"] = int(parsed.get("shots", shot_count))
+                        summary["guides"] = int(parsed.get("guides", 0))
+                    except Exception:
+                        pass
+                return summary
+
+            # fmt == "resolve-import"
+            otio_res = self.export_otio_action({**payload, "output_path": ""})
+            if not otio_res.get("ok"):
+                otio_res["format"] = "resolve-import"
+                return otio_res
+
+            otio_path = Path(otio_res["output_path"])
+            use_mock = bool(payload.get("mock", False))
+            base_cmd = [
+                sys.executable,
+                str(SCRIPTS_DIR / "resolve_bridge.py"),
+                "import-otio",
+                "--otio",
+                str(otio_path),
+                "--timeline-name",
+                str(manifest.get("project") or stem),
+            ]
+            if use_mock:
+                base_cmd.append("--mock")
+
+            proc = subprocess.run(base_cmd, capture_output=True, text=True)
+            fallback_mock = False
+            note = ""
+            if proc.returncode != 0 and not use_mock:
+                # Gracefully fall back to deterministic --mock verification with user instructions
+                mock_cmd = [*base_cmd, "--mock"]
+                mock_proc = subprocess.run(mock_cmd, capture_output=True, text=True)
+                fallback_mock = True
+                note = (
+                    f"DaVinci Resolve is not open locally — exported {otio_path.name} and verified import via --mock. "
+                    f"In Resolve, use File > Import > Timeline to open {otio_path.name}."
+                )
+                return {
+                    "ok": mock_proc.returncode == 0,
+                    "format": "resolve-import",
+                    "fallback_mock": fallback_mock,
+                    "note": note,
+                    "output_path": str(otio_path),
+                    "filename": otio_path.name,
+                    "clip_count": otio_res.get("clip_count", shot_count),
+                    "size_kb": otio_res.get("size_kb", 0),
+                    "stdout": mock_proc.stdout.strip(),
+                    "stderr": proc.stderr.strip(),
+                    "returncode": mock_proc.returncode,
+                }
+
+            return {
+                "ok": proc.returncode == 0,
+                "format": "resolve-import",
+                "fallback_mock": use_mock,
+                "note": note or f"Imported {otio_path.name} into DaVinci Resolve.",
+                "output_path": str(otio_path),
+                "filename": otio_path.name,
+                "clip_count": otio_res.get("clip_count", shot_count),
+                "size_kb": otio_res.get("size_kb", 0),
+                "stdout": proc.stdout.strip(),
+                "stderr": proc.stderr.strip(),
+                "returncode": proc.returncode,
+            }
+
+    def get_shot_qc(self, shot_id: str) -> dict[str, Any]:
+        """Return lightweight ffprobe QC telemetry for a shot clip (mtime-cached)."""
+        with self.lock:
+            manifest = self.load_manifest()
+            shot = next((s for s in (manifest.get("shots") or []) if str(s.get("id")) == shot_id), None)
+            if shot is None:
+                raise KeyError(f"Shot '{shot_id}' not found in manifest.")
+
+            clip_path, is_staged = self.resolve_clip_path(shot_id, prefer_staged=True)
+            defaults = manifest.get("defaults") or {}
+            out_size = str(defaults.get("output_size", "1344x768"))
+            try:
+                dw, dh = (int(x) for x in out_size.lower().split("x", 1))
+            except Exception:
+                dw, dh = 1344, 768
+
+            base_info: dict[str, Any] = {
+                "ok": True,
+                "shot_id": shot_id,
+                "exists": clip_path is not None,
+                "staged": is_staged,
+                "filename": clip_path.name if clip_path else None,
+                "file_size_mb": round(clip_path.stat().st_size / (1024 * 1024), 2) if clip_path else 0.0,
+                "expected_duration_sec": float(shot.get("duration_sec") or 0),
+                "actual_duration_sec": None,
+                "width": dw,
+                "height": dh,
+                "fps": float(defaults.get("fps", 24)),
+                "video_codec": None,
+                "has_audio": shot.get("category") != "title_card",
+                "audio_codec": None,
+                "sample_rate": 48000 if shot.get("category") != "title_card" else None,
+                "channels": 2 if shot.get("category") != "title_card" else 0,
+                "probed": False,
+            }
+            if clip_path is None or not self.has_ffprobe:
+                return base_info
+
+            mtime = clip_path.stat().st_mtime
+            cache_key = str(clip_path)
+            cached = self._qc_cache.get(cache_key)
+            if cached and cached[0] == mtime:
+                merged = {**base_info, **cached[1]}
+                merged["expected_duration_sec"] = base_info["expected_duration_sec"]
+                return merged
+
+            proc = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-show_format",
+                    "-show_streams",
+                    "-of",
+                    "json",
+                    str(clip_path),
+                ],
+                capture_output=True,
+                text=True,
+            )
+            if proc.returncode != 0 or not proc.stdout.strip():
+                return base_info
+
+            try:
+                info = json.loads(proc.stdout)
+                streams = info.get("streams") or []
+                fmt_info = info.get("format") or {}
+                v_st = next((s for s in streams if s.get("codec_type") == "video"), None)
+                a_st = next((s for s in streams if s.get("codec_type") == "audio"), None)
+                probed_patch: dict[str, Any] = {"probed": True}
+                dur_raw = fmt_info.get("duration") or (v_st.get("duration") if v_st else None)
+                if dur_raw is not None:
+                    probed_patch["actual_duration_sec"] = round(float(dur_raw), 2)
+                if v_st:
+                    probed_patch["width"] = int(v_st.get("width") or dw)
+                    probed_patch["height"] = int(v_st.get("height") or dh)
+                    probed_patch["video_codec"] = str(v_st.get("codec_name") or "h264")
+                    rate_str = str(v_st.get("avg_frame_rate") or v_st.get("r_frame_rate") or "")
+                    if "/" in rate_str:
+                        n_s, d_s = rate_str.split("/", 1)
+                        if float(d_s) > 0 and float(n_s) > 0:
+                            probed_patch["fps"] = round(float(n_s) / float(d_s), 2)
+                if a_st:
+                    probed_patch["has_audio"] = True
+                    probed_patch["audio_codec"] = str(a_st.get("codec_name") or "aac")
+                    probed_patch["sample_rate"] = int(a_st.get("sample_rate") or 48000)
+                    probed_patch["channels"] = int(a_st.get("channels") or 2)
+                else:
+                    probed_patch["has_audio"] = False
+                    probed_patch["audio_codec"] = None
+                    probed_patch["sample_rate"] = None
+                    probed_patch["channels"] = 0
+                self._qc_cache[cache_key] = (mtime, probed_patch)
+                return {**base_info, **probed_patch}
+            except Exception:
+                return base_info
+
+    def editing_room_mask(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Save drawn mask PNG + SAM2 point metadata and attach/update an inpaint V2V layer."""
+        with self.lock:
+            shot_id = str(payload.get("shot_id") or "").strip()
+            shots = self.v2v_session.get("shots") or []
+            shot = next((s for s in shots if s.get("id") == shot_id), None)
+            if shot is None:
+                raise KeyError(f"Shot '{shot_id}' not found in Editing Room session.")
+
+            source = self.v2v_session.get("source") or {}
+            width = max(64, int(payload.get("width") or source.get("width") or 1344))
+            height = max(64, int(payload.get("height") or source.get("height") or 768))
+
+            def clean_points(raw: Any) -> list[dict[str, int]]:
+                out: list[dict[str, int]] = []
+                if isinstance(raw, list):
+                    for pt in raw:
+                        if isinstance(pt, dict) and "x" in pt and "y" in pt:
+                            out.append(
+                                {
+                                    "x": max(0, min(width, int(round(float(pt["x"]))))),
+                                    "y": max(0, min(height, int(round(float(pt["y"]))))),
+                                }
+                            )
+                return out
+
+            pos_pts = clean_points(payload.get("positive_points"))
+            neg_pts = clean_points(payload.get("negative_points"))
+
+            if self.v2v_manifest_path and self.v2v_session.get("mode") == "session_file":
+                mask_dir = self.v2v_manifest_path.parent / "masks"
+            else:
+                mask_dir = self.mask_cache_dir
+            mask_dir.mkdir(parents=True, exist_ok=True)
+
+            safe_id = safe_filename(shot_id)
+            mask_png_path = mask_dir / f"mask_{safe_id}.png"
+            mask_json_path = mask_dir / f"mask_{safe_id}.json"
+
+            mask_b64 = str(payload.get("mask_png_b64") or "").strip()
+            if mask_b64:
+                if "," in mask_b64 and mask_b64.startswith("data:"):
+                    mask_b64 = mask_b64.split(",", 1)[1]
+                png_bytes = base64.b64decode(mask_b64)
+                mask_png_path.write_bytes(png_bytes)
+
+            prompt_text = str(payload.get("prompt") or "").strip()
+            if not prompt_text:
+                prompt_text = (
+                    f"Remove masked region cleanly with SAM2 + ProPainter temporal fill "
+                    f"({len(pos_pts)}+ / {len(neg_pts)}- points, {width}x{height})"
+                )
+
+            workflow_rel = "skills/comfy-postprod/workflows/video_inpaint_remove.json"
+            mask_meta = {
+                "shot_id": shot_id,
+                "width": width,
+                "height": height,
+                "workflow": workflow_rel,
+                "mask_png": str(mask_png_path),
+                "coordinates_positive": pos_pts,
+                "coordinates_negative": neg_pts,
+                "coordinates_positive_json": json.dumps(pos_pts),
+                "coordinates_negative_json": json.dumps(neg_pts),
+                "prompt": prompt_text,
+                "updated_at": utc_now_iso(),
+            }
+            mask_json_path.write_text(json.dumps(mask_meta, indent=2) + "\n", encoding="utf-8")
+
+            layers: list[dict[str, Any]] = shot.setdefault("layers", [])
+            req_layer_id = str(payload.get("layer_id") or "").strip()
+            target_layer = None
+            if req_layer_id:
+                target_layer = next((l for l in layers if l.get("layer_id") == req_layer_id), None)
+            if target_layer is None:
+                target_layer = next(
+                    (l for l in reversed(layers) if l.get("op") == "inpaint"),
+                    None,
+                )
+
+            mask_url = f"/media/mask/{urllib.parse.quote(mask_png_path.name)}"
+            layer_params = {
+                "workflow_template": "video_inpaint_remove.json",
+                "mask_png": str(mask_png_path),
+                "mask_json": str(mask_json_path),
+                "mask_url": mask_url,
+                "width": width,
+                "height": height,
+                "coordinates_positive": pos_pts,
+                "coordinates_negative": neg_pts,
+            }
+
+            if target_layer is not None:
+                target_layer["op"] = "inpaint"
+                target_layer["backend"] = "comfy"
+                target_layer["workflow"] = workflow_rel
+                target_layer["prompt"] = prompt_text
+                target_layer["enabled"] = True
+                target_layer["status"] = "pending"
+                target_layer["params"] = {**(target_layer.get("params") or {}), **layer_params}
+                layer_id = str(target_layer["layer_id"])
+            else:
+                next_num = len(layers) + 1
+                existing_lids = {l.get("layer_id") for l in layers}
+                while f"{shot_id}_L{next_num}" in existing_lids:
+                    next_num += 1
+                layer_id = f"{shot_id}_L{next_num}"
+                layers.append(
+                    {
+                        "layer_id": layer_id,
+                        "op": "inpaint",
+                        "backend": "comfy",
+                        "prompt": prompt_text,
+                        "ref": None,
+                        "workflow": workflow_rel,
+                        "enabled": True,
+                        "status": "pending",
+                        "output": None,
+                        "params": layer_params,
+                        "created_at": utc_now_iso(),
+                    }
+                )
+
+            self.persist_v2v_if_backed()
+            return {
+                "ok": True,
+                "shot_id": shot_id,
+                "layer_id": layer_id,
+                "mask_png": str(mask_png_path),
+                "mask_json": str(mask_json_path),
+                "mask_url": mask_url,
+                "workflow": workflow_rel,
+                "coordinates_positive": pos_pts,
+                "coordinates_negative": neg_pts,
+                "v2v_manifest": self.enriched_v2v_session(),
+            }
 
     def editing_room_layer(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self.lock:
@@ -973,6 +1376,11 @@ class StudioState:
                         if l.get("enabled", True):
                             l_copy = dict(l)
                             l_copy["ref"] = resolve_layer_ref(l.get("ref"))
+                            wf_val = l.get("workflow")
+                            if wf_val and not Path(wf_val).is_absolute():
+                                repo_wf = (REPO_ROOT / wf_val).resolve()
+                                if repo_wf.is_file():
+                                    l_copy["workflow"] = str(repo_wf)
                             enabled_layers.append(l_copy)
                     s["layers"] = enabled_layers
 
@@ -1203,6 +1611,18 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 return candidate
             return None
 
+        if kind == "mask":
+            name = Path(relpath).name
+            if name != relpath or ".." in relpath:
+                return None
+            candidates = [state.mask_cache_dir / name]
+            if state.v2v_manifest_path:
+                candidates.insert(0, state.v2v_manifest_path.parent / "masks" / name)
+            for cand in candidates:
+                if cand.is_file():
+                    return cand
+            return None
+
         return None
 
     def do_HEAD(self) -> None:
@@ -1219,6 +1639,15 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
 
             if path == "/api/health":
                 self._send_json({"ok": True, "service": "open-cinema-studio"})
+                return
+
+            if path == "/api/shot-qc":
+                qs = urllib.parse.parse_qs(parsed.query)
+                shot_id = (qs.get("shot_id") or [""])[0].strip()
+                if not shot_id:
+                    self._send_json({"ok": False, "error": "Missing shot_id query param"}, status=HTTPStatus.BAD_REQUEST)
+                    return
+                self._send_json(self.studio_state.get_shot_qc(shot_id))
                 return
 
             if path == "/favicon.ico":
@@ -1273,8 +1702,18 @@ class StudioRequestHandler(BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
 
+            if path == "/api/export-nle":
+                res = self.studio_state.export_nle_action(body)
+                self._send_json(res)
+                return
+
             if path == "/api/editing-room/layer":
                 res = self.studio_state.editing_room_layer(body)
+                self._send_json(res)
+                return
+
+            if path == "/api/editing-room/mask":
+                res = self.studio_state.editing_room_mask(body)
                 self._send_json(res)
                 return
 

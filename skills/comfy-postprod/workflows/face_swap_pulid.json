@@ -1,0 +1,242 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Target Scene Image"
+    },
+    "inputs": {
+      "image": "__TARGET_IMAGE__",
+      "upload": "image"
+    }
+  },
+  "2": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Identity Face Reference"
+    },
+    "inputs": {
+      "image": "__FACE_IMAGE__",
+      "upload": "image"
+    }
+  },
+  "3": {
+    "class_type": "UNETLoader",
+    "_meta": {
+      "title": "Load Flux UNet"
+    },
+    "inputs": {
+      "unet_name": "flux1-dev.safetensors",
+      "weight_dtype": "fp8_e4m3fn"
+    }
+  },
+  "4": {
+    "class_type": "DualCLIPLoader",
+    "_meta": {
+      "title": "Load Flux Dual CLIP"
+    },
+    "inputs": {
+      "clip_name1": "clip_l.safetensors",
+      "clip_name2": "t5xxl_fp8_e4m3fn.safetensors",
+      "type": "flux",
+      "device": "default"
+    }
+  },
+  "5": {
+    "class_type": "VAELoader",
+    "_meta": {
+      "title": "Load Flux VAE"
+    },
+    "inputs": {
+      "vae_name": "ae.safetensors"
+    }
+  },
+  "6": {
+    "class_type": "PulidFluxModelLoader",
+    "_meta": {
+      "title": "Load PuLID-Flux Model"
+    },
+    "inputs": {
+      "pulid_file": "pulid_flux_v0.9.1.safetensors"
+    }
+  },
+  "7": {
+    "class_type": "PulidFluxInsightFaceLoader",
+    "_meta": {
+      "title": "Load PuLID InsightFace"
+    },
+    "inputs": {
+      "provider": "CUDA"
+    }
+  },
+  "8": {
+    "class_type": "PulidFluxEvaClipLoader",
+    "_meta": {
+      "title": "Load PuLID EVA-CLIP"
+    },
+    "inputs": {}
+  },
+  "9": {
+    "class_type": "ApplyPulidFlux",
+    "_meta": {
+      "title": "Apply PuLID-Flux Identity"
+    },
+    "inputs": {
+      "model": ["3", 0],
+      "pulid_flux": ["6", 0],
+      "eva_clip": ["8", 0],
+      "face_analysis": ["7", 0],
+      "image": ["2", 0],
+      "weight": 0.9,
+      "start_at": 0.0,
+      "end_at": 1.0
+    }
+  },
+  "10": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive Face Swap Prompt"
+    },
+    "inputs": {
+      "clip": ["4", 0],
+      "text": "natural cinematic portrait preserving exact target wardrobe, body pose, hair silhouette, and ambient scene lighting, realistic skin pores"
+    }
+  },
+  "11": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative Face Swap Prompt"
+    },
+    "inputs": {
+      "clip": ["4", 0],
+      "text": "plastic skin, waxy face, altered wardrobe, mismatched lighting, double face, distorted eyes"
+    }
+  },
+  "12": {
+    "class_type": "FluxGuidance",
+    "_meta": {
+      "title": "Flux Guidance"
+    },
+    "inputs": {
+      "conditioning": ["10", 0],
+      "guidance": 3.5
+    }
+  },
+  "13": {
+    "class_type": "VAEEncode",
+    "_meta": {
+      "title": "Encode Target Scene Latent"
+    },
+    "inputs": {
+      "pixels": ["1", 0],
+      "vae": ["5", 0]
+    }
+  },
+  "14": {
+    "class_type": "UltralyticsDetectorProvider",
+    "_meta": {
+      "title": "Load Face BBox Detector"
+    },
+    "inputs": {
+      "model_name": "bbox/face_yolov8m.pt"
+    }
+  },
+  "15": {
+    "class_type": "BboxDetectorSEGS",
+    "_meta": {
+      "title": "Detect Target Face Region"
+    },
+    "inputs": {
+      "bbox_detector": ["14", 0],
+      "image": ["1", 0],
+      "threshold": 0.5,
+      "dilation": 16,
+      "crop_factor": 1.5,
+      "drop_size": 10,
+      "labels": "all"
+    }
+  },
+  "16": {
+    "class_type": "SegsToCombinedMask",
+    "_meta": {
+      "title": "Convert Face SEGS to Mask"
+    },
+    "inputs": {
+      "segs": ["15", 0]
+    }
+  },
+  "17": {
+    "class_type": "FeatherMask",
+    "_meta": {
+      "title": "Feather Face Blend Mask"
+    },
+    "inputs": {
+      "mask": ["16", 0],
+      "left": 24,
+      "top": 24,
+      "right": 24,
+      "bottom": 24
+    }
+  },
+  "18": {
+    "class_type": "SetLatentNoiseMask",
+    "_meta": {
+      "title": "Mask Target Latent to Face"
+    },
+    "inputs": {
+      "samples": ["13", 0],
+      "mask": ["17", 0]
+    }
+  },
+  "19": {
+    "class_type": "KSampler",
+    "_meta": {
+      "title": "PuLID Face Swap Sampler"
+    },
+    "inputs": {
+      "model": ["9", 0],
+      "positive": ["12", 0],
+      "negative": ["11", 0],
+      "latent_image": ["18", 0],
+      "seed": 42,
+      "steps": 20,
+      "cfg": 1.0,
+      "sampler_name": "euler",
+      "scheduler": "simple",
+      "denoise": 0.65
+    }
+  },
+  "20": {
+    "class_type": "VAEDecode",
+    "_meta": {
+      "title": "Decode Swapped Face"
+    },
+    "inputs": {
+      "samples": ["19", 0],
+      "vae": ["5", 0]
+    }
+  },
+  "21": {
+    "class_type": "ImageCompositeMasked",
+    "_meta": {
+      "title": "Blend Swapped Face onto Target Plate"
+    },
+    "inputs": {
+      "destination": ["1", 0],
+      "source": ["20", 0],
+      "x": 0,
+      "y": 0,
+      "resize_source": false,
+      "mask": ["17", 0]
+    }
+  },
+  "22": {
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Face-Swapped Image"
+    },
+    "inputs": {
+      "images": ["21", 0],
+      "filename_prefix": "__OUTPUT_PREFIX__"
+    }
+  }
+}

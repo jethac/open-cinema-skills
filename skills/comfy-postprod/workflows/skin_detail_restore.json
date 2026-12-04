@@ -1,0 +1,118 @@
+{
+  "1": {
+    "class_type": "LoadImage",
+    "_meta": {
+      "title": "Load Plate Image"
+    },
+    "inputs": {
+      "image": "__INPUT_IMAGE__",
+      "upload": "image"
+    }
+  },
+  "2": {
+    "class_type": "CheckpointLoaderSimple",
+    "_meta": {
+      "title": "Load Photoreal Detail Checkpoint"
+    },
+    "inputs": {
+      "ckpt_name": "epicrealism_naturalSinRC1VAE.safetensors"
+    }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Positive Skin Texture Prompt"
+    },
+    "inputs": {
+      "clip": ["2", 1],
+      "text": "natural human skin micro-pores, fine vellus hair, authentic film grain, crisp fabric weave, realistic specular highlights, unretouched cinema still"
+    }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "_meta": {
+      "title": "Negative Waxy Artifact Prompt"
+    },
+    "inputs": {
+      "clip": ["2", 1],
+      "text": "plastic skin, waxy texture, airbrushed, smooth porcelain face, oversharpened halos, drifted facial features"
+    }
+  },
+  "5": {
+    "class_type": "ControlNetLoader",
+    "_meta": {
+      "title": "Load Tile ControlNet"
+    },
+    "inputs": {
+      "control_net_name": "control_v11f1e_sd15_tile.pth"
+    }
+  },
+  "6": {
+    "class_type": "ControlNetApplyAdvanced",
+    "_meta": {
+      "title": "Apply Tile ControlNet"
+    },
+    "inputs": {
+      "positive": ["3", 0],
+      "negative": ["4", 0],
+      "control_net": ["5", 0],
+      "image": ["1", 0],
+      "vae": ["2", 2],
+      "strength": 0.85,
+      "start_percent": 0.0,
+      "end_percent": 1.0
+    }
+  },
+  "7": {
+    "class_type": "UpscaleModelLoader",
+    "_meta": {
+      "title": "Load Texture Upscale Model"
+    },
+    "inputs": {
+      "model_name": "1x-ITF-SkinDiffDetail-Lite-v1.pth"
+    }
+  },
+  "8": {
+    "class_type": "UltimateSDUpscale",
+    "_meta": {
+      "title": "Tile Skin Detailer"
+    },
+    "inputs": {
+      "image": ["1", 0],
+      "model": ["2", 0],
+      "positive": ["6", 0],
+      "negative": ["6", 1],
+      "vae": ["2", 2],
+      "upscale_model": ["7", 0],
+      "upscale_by": 1.0,
+      "seed": 42,
+      "steps": 20,
+      "cfg": 5.5,
+      "sampler_name": "dpmpp_2m_sde",
+      "scheduler": "karras",
+      "denoise": 0.28,
+      "mode_type": "Linear",
+      "tile_width": 512,
+      "tile_height": 512,
+      "mask_blur": 16,
+      "tile_padding": 32,
+      "seam_fix_mode": "None",
+      "seam_fix_denoise": 0.2,
+      "seam_fix_width": 64,
+      "seam_fix_mask_blur": 8,
+      "seam_fix_padding": 16,
+      "force_uniform_tiles": true,
+      "tiled_decode": false
+    }
+  },
+  "9": {
+    "class_type": "SaveImage",
+    "_meta": {
+      "title": "Save Restored Image"
+    },
+    "inputs": {
+      "images": ["8", 0],
+      "filename_prefix": "__OUTPUT_PREFIX__"
+    }
+  }
+}
