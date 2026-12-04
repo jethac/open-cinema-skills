@@ -1,13 +1,18 @@
 {
   "name": "open-cinema-skills",
-  "version": "0.1.0",
-  "description": "Vendor-neutral open agent skills for cinema direction, camera craft, character continuity, MiniMax H3 prompting, and multi-minute trailer/film assembly.",
+  "version": "0.2.0",
+  "description": "Vendor-neutral open agent skills for pre-production stills, cinema direction, camera/VFX craft, acting & FACS performance, character continuity, MiniMax H3 prompting, automated shot QC, subtitles, and multi-minute trailer/film mastering.",
   "license": "MIT",
   "skills": [
     "skills/film-director",
     "skills/cinematography",
-    "skills/minimax-h3-prompter",
+    "skills/acting-and-performance",
+    "skills/keyframe-stills",
     "skills/character-continuity",
-    "skills/trailer-assembly"
+    "skills/minimax-h3-prompter",
+    "skills/shot-qc",
+    "skills/subtitles-and-captions",
+    "skills/trailer-assembly",
+    "skills/thumbnail-keyart"
   ]
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline end-to-end smoke test for validate_manifest, render_pipeline --dry-run, and assemble_trailer."""
+"""Offline end-to-end smoke test covering all 6 open-cinema-skills pipeline scripts."""
 
 from __future__ import annotations
 
@@ -13,23 +13,49 @@ from pathlib import Path
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
 
+def probe_json(path: Path) -> dict:
+    out = subprocess.check_output(
+        [
+            "ffprobe", "-v", "error",
+            "-show_entries", "format=duration:stream=codec_type,width,height",
+            "-of", "json", str(path),
+        ],
+        text=True,
+    )
+    return json.loads(out)
+
+
 def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="open_cinema_smoke_"))
     try:
         clips_dir = work / "renders" / "clips"
         clips_dir.mkdir(parents=True, exist_ok=True)
         anchor = work / "plate.png"
+        ref_vid = work / "motion_ref.mp4"
+        ref_aud = work / "beat_ref.wav"
 
-        # Create dummy anchor plate + 2 synthetic clips (gameplay + cinematic)
+        # 1. Create synthetic anchor plate, motion video ref, audio ref, and 2 rendered clips
         subprocess.run(
             ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=0x1E312B:s=1280x720:d=1", "-frames:v", "1", str(anchor)],
             check=True, capture_output=True,
         )
-        for sid, color, dur, freq in (("s01", "0x1A2A24", 10, 220), ("s02", "0x2B2118", 5, 330)):
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=3",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", str(ref_vid),
+            ],
+            check=True, capture_output=True,
+        )
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=3", str(ref_aud)],
+            check=True, capture_output=True,
+        )
+        for sid, dur, freq in (("s01", 10, 220), ("s02", 5, 330)):
             subprocess.run(
                 [
                     "ffmpeg", "-y",
-                    "-f", "lavfi", "-i", f"color=c={color}:s=1280x720:r=24:d={dur}",
+                    "-f", "lavfi", "-i", f"testsrc2=size=1280x720:rate=24:duration={dur}",
                     "-f", "lavfi", "-i", f"sine=frequency={freq}:sample_rate=48000:duration={dur}",
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
                     str(clips_dir / f"{sid}.mp4"),
@@ -50,7 +76,11 @@ def main() -> int:
                 "gameplay_hud_enabled": True,
                 "simulated_gameplay_badge": True,
             },
-            "assets": {"plate_farm": "plate.png"},
+            "assets": {
+                "plate_farm": "plate.png",
+                "motion_ref": "motion_ref.mp4",
+                "beat_ref": "beat_ref.wav",
+            },
             "shots": [
                 {
                     "id": "s01",
@@ -62,7 +92,7 @@ def main() -> int:
                     "first_frame": "plate_farm",
                     "hud": {
                         "day_time": "SPRING DAY 01  06:15 AM  RAIN",
-                        "location": "TEST FARMSTEAD",
+                        "location": "NEIGHBOUR'S FARMSTEAD",
                         "clean_cash": "$500",
                         "offbook_cash": "$0",
                         "status": "STAMINA 95%  |  HOE EQUIPPED",
@@ -70,7 +100,7 @@ def main() -> int:
                     },
                     "prompt": (
                         "For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.\n\n"
-                        "integrated_multimodal_description: [Shot 1] Elevated three-quarter isometric tracking shot following a farmer in a damp flannel jacket watering dark soil rows with small amplitude at slow speed. [Shot 2] At 00:05.500, the camera cuts to a wider elevated isometric view as rain ripples across a cedar creek.\n\n"
+                        "integrated_multimodal_description: [Shot 1] Continuous unbroken high elevated three-quarter isometric tracking shot following a farmer in a damp flannel jacket watering dark soil rows with small amplitude at slow speed.\n\n"
                         "overall_soundscape: Steady soft rain on leaves and gravel, wet boot steps in mud, gentle splash of water from a metal watering can.\n\n"
                         "non_diegetic_music: Sparse acoustic steel-string guitar arpeggios over a warm low cello drone."
                     ),
@@ -81,9 +111,15 @@ def main() -> int:
                     "title": "Diner Dialogue",
                     "category": "cinematic",
                     "duration_sec": 5,
-                    "mode": "t2va",
+                    "mode": "full-reference",
+                    "first_frame": "plate_farm",
+                    "reference_videos": ["motion_ref"],
+                    "reference_audios": ["beat_ref"],
                     "prompt": (
-                        "integrated_multimodal_description: [Shot 1] Intimate 50mm over-the-shoulder dolly push-in with small amplitude at slow speed inside a warm tungsten diner booth. A quiet veteran with a weathered baritone (S1) sets down his mug and says <d>[English] Just passing through.</d>\n\n"
+                        "subject_definitions:\n<Picture 1>: Warm diner booth anchor.\n<Video 1>: Performance motion reference.\n<Audio 1>: Subtle acoustic rhythm bed.\n\n"
+                        "summary:\nShort 50mm dialogue beat.\n\n"
+                        "retention_analysis:\nPreserve warm tungsten lighting and stillness.\n\n"
+                        "detailed_description:\n[Shot 1] Intimate 50mm over-the-shoulder dolly push-in with small amplitude at slow speed inside a warm tungsten diner booth. A quiet veteran with a weathered baritone (S1) sets down his mug and says <d>[English] Just passing through.</d>\n\n"
                         "overall_soundscape: Soft rain tapping on diner glass, low refrigerator hum, ceramic mug clinking softly against laminate.\n\n"
                         "non_diegetic_music: N/A"
                     ),
@@ -106,30 +142,76 @@ def main() -> int:
         manifest_path = work / "manifest.json"
         manifest_path.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
-        # 1. Validate manifest
+        # 1. Stills generator dry-run
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "generate_stills.py"),
+                "--prompt", "Rainy PNW cedar farmhouse at dawn",
+                "--output", str(work / "hero.jpg"),
+                "--bake-title", "OPEN CINEMA",
+                "--bake-subtitle", "NEIGHBOUR'S VALLEY",
+                "--dry-run",
+            ],
+            check=True,
+        )
+        # 2. Validate manifest (including multimodal video + audio refs)
         subprocess.run([sys.executable, str(SCRIPTS_DIR / "validate_manifest.py"), str(manifest_path)], check=True)
-        # 2. Dry-run renderer
+        # 3. Dry-run renderer
         subprocess.run([sys.executable, str(SCRIPTS_DIR / "render_pipeline.py"), str(manifest_path), "--dry-run"], check=True)
-        # 3. Assemble master + contact sheet
+        # 4. Automated Shot QC
+        qc_dir = work / "renders" / "qc"
+        subprocess.run([sys.executable, str(SCRIPTS_DIR / "qc_clips.py"), str(manifest_path), "--out-dir", str(qc_dir)], check=True)
+        assert (qc_dir / "qc_report.json").exists(), "qc_report.json missing"
+        assert (qc_dir / "s01_strip.jpg").exists(), "s01_strip.jpg missing"
+        # 5. Extract SRT subtitles
+        srt_path = work / "smoke.srt"
+        subprocess.run([sys.executable, str(SCRIPTS_DIR / "extract_subtitles.py"), str(manifest_path), "--output", str(srt_path)], check=True)
+        assert "Just passing through." in srt_path.read_text(encoding="utf-8"), "Expected dialogue missing from SRT"
+        # 6. Assemble 16:9 1080p master with crossfade, burned subtitles, film grain & contact sheet
         out_mp4 = work / "renders" / "smoke-master.mp4"
         subprocess.run(
             [
                 sys.executable, str(SCRIPTS_DIR / "assemble_trailer.py"),
-                str(manifest_path), "--output", str(out_mp4), "--contact-sheet",
+                str(manifest_path),
+                "--output", str(out_mp4),
+                "--crossfade-audio", "0.15",
+                "--auto-subtitles", "--burn-subtitles",
+                "--upscale", "1080p",
+                "--film-grain",
+                "--contact-sheet",
             ],
             check=True,
         )
-
-        # 4. Probe assembled master
-        probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(out_mp4)],
-            check=True, capture_output=True, text=True,
-        )
-        dur = float(probe.stdout.strip())
+        meta16 = probe_json(out_mp4)
+        dur16 = float(meta16["format"]["duration"])
+        vstream16 = next(s for s in meta16["streams"] if s["codec_type"] == "video")
+        assert 17.5 <= dur16 <= 18.5, f"Unexpected 16:9 duration: {dur16}"
+        assert (vstream16["width"], vstream16["height"]) == (1920, 1080), f"Expected 1920x1080, got {vstream16}"
         sheet = out_mp4.with_name("smoke-master-contact-sheet.jpg")
-        assert 17.5 <= dur <= 18.5, f"Unexpected master duration: {dur}"
         assert sheet.exists() and sheet.stat().st_size > 1000, "Contact sheet missing or empty"
-        print(f"\nSMOKE TEST PASS: master={dur:.2f}s, contact_sheet={sheet.stat().st_size} bytes")
+
+        # 7. Assemble 9:16 vertical social cut
+        out_vert = work / "renders" / "smoke-vertical.mp4"
+        subprocess.run(
+            [
+                sys.executable, str(SCRIPTS_DIR / "assemble_trailer.py"),
+                str(manifest_path),
+                "--output", str(out_vert),
+                "--vertical",
+                "--auto-subtitles", "--burn-subtitles",
+            ],
+            check=True,
+        )
+        meta9 = probe_json(out_vert)
+        vstream9 = next(s for s in meta9["streams"] if s["codec_type"] == "video")
+        assert (vstream9["width"], vstream9["height"]) == (1080, 1920), f"Expected 1080x1920, got {vstream9}"
+
+        print(
+            f"\nSMOKE TEST PASS (ALL 6 SCRIPTS): "
+            f"16:9={vstream16['width']}x{vstream16['height']} ({dur16:.2f}s), "
+            f"9:16={vstream9['width']}x{vstream9['height']}, "
+            f"contact_sheet={sheet.stat().st_size} bytes"
+        )
         return 0
     finally:
         shutil.rmtree(work, ignore_errors=True)

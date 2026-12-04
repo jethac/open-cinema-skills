@@ -151,6 +151,30 @@ def validate_manifest(manifest_path: Path, check_files: bool = True) -> tuple[bo
                 p = resolve_asset(manifest_dir, assets, ref)
                 if not p.exists():
                     errors.append(f"[{sid}] reference_image asset not found: {p}")
+        for ref in shot.get("reference_videos") or []:
+            if check_files:
+                p = resolve_asset(manifest_dir, assets, ref)
+                if not p.exists():
+                    errors.append(f"[{sid}] reference_video asset not found: {p}")
+        for ref in shot.get("reference_audios") or []:
+            if check_files:
+                p = resolve_asset(manifest_dir, assets, ref)
+                if not p.exists():
+                    errors.append(f"[{sid}] reference_audio asset not found: {p}")
+
+        if shot.get("reference_audios"):
+            has_visual_anchor = bool(
+                shot.get("first_frame")
+                or shot.get("last_frame")
+                or shot.get("chain_from")
+                or (shot.get("reference_images") or [])
+                or (shot.get("reference_videos") or [])
+            )
+            if not has_visual_anchor:
+                errors.append(
+                    f"[{sid}] reference_audios requires at least one image or video reference "
+                    "(audio-only conditioning is invalid)."
+                )
 
         prompt = (shot.get("prompt") or "").strip()
         if not prompt:

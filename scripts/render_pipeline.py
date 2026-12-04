@@ -214,6 +214,8 @@ def build_payload(
     first_frame_ref: str | None,
     last_frame_ref: str | None,
     extra_refs: list[str],
+    video_refs: list[str] | None = None,
+    audio_refs: list[str] | None = None,
 ) -> dict:
     dur = int(shot["duration_sec"])
     mode = (shot.get("mode") or "t2va").lower()
@@ -232,6 +234,10 @@ def build_payload(
             inner["last_frame_image"] = last_frame_ref
         if extra_refs:
             inner["image_urls"] = extra_refs
+        if video_refs:
+            inner["video_urls"] = video_refs
+        if audio_refs:
+            inner["audio_urls"] = audio_refs
         return {"model": model, "input": inner}
 
     # Standard OpenAI-compatible /v1/videos payload.
@@ -253,8 +259,15 @@ def build_payload(
                 ordered_imgs.append(r)
         if last_frame_ref and last_frame_ref not in ordered_imgs:
             ordered_imgs.append(last_frame_ref)
+        refs: dict = {}
         if ordered_imgs:
-            payload["references"] = {"images": [{"file_id": fid} for fid in ordered_imgs]}
+            refs["images"] = [{"file_id": fid} for fid in ordered_imgs]
+        if video_refs:
+            refs["videos"] = [{"file_id": fid} for fid in video_refs]
+        if audio_refs:
+            refs["audio"] = [{"file_id": fid} for fid in audio_refs]
+        if refs:
+            payload["references"] = refs
     elif mode in ("i2va", "fl2va", "l2va"):
         img_refs: list[dict[str, str]] = []
         if first_frame_ref:
@@ -291,6 +304,8 @@ def render_one_shot(
     first_path = resolve_asset(manifest_dir, assets, shot["first_frame"]) if shot.get("first_frame") else None
     last_path = resolve_asset(manifest_dir, assets, shot["last_frame"]) if shot.get("last_frame") else None
     extra_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_images") or [])]
+    video_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_videos") or [])]
+    audio_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_audios") or [])]
 
     if shot.get("chain_from"):
         prev_mp4 = clips_dir / f"{shot['chain_from']}.mp4"
@@ -312,8 +327,13 @@ def render_one_shot(
         first_ref = upload_file_cached(base_url, api_key, first_path, state, state_path) if first_path else None
         last_ref = upload_file_cached(base_url, api_key, last_path, state, state_path) if last_path else None
         extra_refs = [upload_file_cached(base_url, api_key, p, state, state_path) for p in extra_paths]
+        video_refs = [upload_file_cached(base_url, api_key, p, state, state_path) for p in video_paths]
+        audio_refs = [upload_file_cached(base_url, api_key, p, state, state_path) for p in audio_paths]
 
-        payload = build_payload(shot, defaults, model, schema, first_ref, last_ref, extra_refs)
+        payload = build_payload(
+            shot, defaults, model, schema, first_ref, last_ref, extra_refs,
+            video_refs=video_refs, audio_refs=audio_refs,
+        )
         print(
             f"[{sid}] Submitting POST {base_url}/videos "
             f"(model={model}, {shot['duration_sec']}s, {shot['category']}, {shot['mode']})...",
@@ -418,16 +438,21 @@ def main() -> int:
             first_path = resolve_asset(manifest_dir, assets, shot["first_frame"]) if shot.get("first_frame") else None
             last_path = resolve_asset(manifest_dir, assets, shot["last_frame"]) if shot.get("last_frame") else None
             extra_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_images") or [])]
+            video_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_videos") or [])]
+            audio_paths = [resolve_asset(manifest_dir, assets, r) for r in (shot.get("reference_audios") or [])]
             payload = build_payload(
                 shot, defaults, model, schema,
                 str(first_path) if first_path else None,
                 str(last_path) if last_path else None,
                 [str(p) for p in extra_paths],
+                video_refs=[str(p) for p in video_paths],
+                audio_refs=[str(p) for p in audio_paths],
             )
             cond = "image_reference" if "image_reference" in payload else ("references" if "references" in payload else "text_only")
             print(
                 f"[DRY-RUN {sid}] act={shot.get('act')} cat={shot['category']:9s} "
-                f"dur={shot['duration_sec']:2d}s mode={shot['mode']:14s} cond={cond:15s}"
+                f"dur={shot['duration_sec']:2d}s mode={shot['mode']:14s} cond={cond:15s} "
+                f"vid_refs={len(video_paths)} aud_refs={len(audio_paths)}"
             )
         print("Done.")
         return 0
@@ -440,6 +465,10 @@ def main() -> int:
         if shot.get("last_frame"):
             unique_paths.add(resolve_asset(manifest_dir, assets, shot["last_frame"]))
         for r in shot.get("reference_images") or []:
+            unique_paths.add(resolve_asset(manifest_dir, assets, r))
+        for r in shot.get("reference_videos") or []:
+            unique_paths.add(resolve_asset(manifest_dir, assets, r))
+        for r in shot.get("reference_audios") or []:
             unique_paths.add(resolve_asset(manifest_dir, assets, r))
     for p in sorted(unique_paths):
         fid = upload_file_cached(base_url, api_key, p, state, state_path)
